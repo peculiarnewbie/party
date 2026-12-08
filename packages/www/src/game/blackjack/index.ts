@@ -48,4 +48,3 @@ export {
     decodeBlackjackServerMessage,
     decodeBlackjackSideMessage,
 } from "./schemas";
-export { blackjackServer } from "./server";

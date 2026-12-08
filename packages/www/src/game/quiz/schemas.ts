@@ -4,7 +4,9 @@ import type { SchemaType } from "~/effect/schema-types";
 import { encodeGameServerMessage } from "~/game/shared/game-wire";
 import { serverMessageWithData } from "~/game/shared/wire-schemas";
 
-const quizAnswerTextSchema = Schema.String.check(Schema.isMaxLength(1_000));
+export const quizAnswerTextSchema = Schema.String.check(
+    Schema.isMaxLength(1_000),
+);
 
 export const quizPlayerSchema = Schema.Struct({
     id: Schema.mutableKey(Schema.String),

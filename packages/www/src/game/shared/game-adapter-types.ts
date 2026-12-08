@@ -17,7 +17,7 @@ export interface GameAdapter<TMessage = unknown> {
     ): void;
     sendStateToPlayer(playerId: string, sendTo: SendToFn): void;
     initGame(
-        players: { id: string; name: string }[],
+        players: { id: string; name: string; isBot?: boolean }[],
         hostId: string | null,
         broadcast: BroadcastFn,
         sendTo: SendToFn,
@@ -49,6 +49,12 @@ export interface GameAdapterContext {
     getHostPlayerId: () => string | null;
     setGameTimer: (clearFn: (() => void) | null) => void;
     scheduleGameTimer?: (
+        delayMs: number,
+        onElapsed: (broadcast: BroadcastFn, sendTo: SendToFn) => void,
+    ) => () => void;
+    getBotPlayerIds?: () => readonly string[];
+    isPlayerConnected?: (playerId: string) => boolean;
+    scheduleBotTimer?: (
         delayMs: number,
         onElapsed: (broadcast: BroadcastFn, sendTo: SendToFn) => void,
     ) => () => void;

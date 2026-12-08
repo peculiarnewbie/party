@@ -30,4 +30,4 @@ export {
     goFishServerMessageSchema,
     goFishPlayerViewSchema,
 } from "./schemas";
-export { goFishServer } from "./server";
+export { goFishModule, goFishRegistration } from "./adapter";

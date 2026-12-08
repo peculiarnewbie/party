@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 import { goFishPlayerViewSchema } from "./schemas";
-import { getPlayerView } from "./views";
 import type { GoFishState } from "./types";
 
 export const goFishTableViewSchema = Schema.Struct({
@@ -17,15 +16,19 @@ export const goFishTableViewSchema = Schema.Struct({
 export type GoFishTableView = typeof goFishTableViewSchema.Type;
 
 export function getGoFishTableView(state: GoFishState): GoFishTableView {
-    const view = getPlayerView(state, "");
     return {
-        drawPileCount: view.drawPileCount,
-        currentPlayerId: view.currentPlayerId,
-        turnPhase: view.turnPhase,
-        players: view.players,
-        lastAction: view.lastAction,
-        lastResult: view.lastResult,
-        gameOver: view.gameOver,
-        winner: view.winner,
+        drawPileCount: state.drawPile.length,
+        currentPlayerId: state.players[state.currentPlayerIndex]?.id ?? "",
+        turnPhase: state.turnPhase,
+        players: state.players.map((p) => ({
+            id: p.id,
+            name: p.name,
+            cardCount: p.hand.length,
+            books: [...p.books],
+        })),
+        lastAction: state.lastAction,
+        lastResult: state.lastResult,
+        gameOver: state.gameOver,
+        winner: state.winner,
     };
 }

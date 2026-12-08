@@ -134,6 +134,9 @@ function PlayerRoom() {
     const leave = () => send("leave");
     const selectGame = (gameType: GameType) =>
         send("select_game", undefined, { gameType });
+    const addBot = () => send("add_bot", undefined, {});
+    const removeBot = (botId: string) =>
+        send("remove_bot", undefined, { botId });
     const startGame = () => send("start");
     const endGame = () => send("end");
     const returnToLobby = () => send("return_to_lobby");
@@ -221,6 +224,8 @@ function PlayerRoom() {
                             onJoin={join}
                             onLeave={leave}
                             onSelectGame={selectGame}
+                            onAddBot={addBot}
+                            onRemoveBot={removeBot}
                             onStart={startGame}
                         />
                     </Match>
@@ -250,6 +255,8 @@ function PlayerRoom() {
                             onJoin={join}
                             onLeave={leave}
                             onSelectGame={selectGame}
+                            onAddBot={addBot}
+                            onRemoveBot={removeBot}
                             onStart={startGame}
                         />
                     </Match>

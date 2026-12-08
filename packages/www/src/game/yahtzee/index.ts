@@ -62,4 +62,4 @@ export {
     yahtzeeStateSchema,
     yahtzeePlayerViewSchema,
 } from "./schemas";
-export { yahtzeeServer } from "./server";
+export { yahtzeeModule, yahtzeeRegistration } from "./adapter";

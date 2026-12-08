@@ -169,10 +169,15 @@ test.describe("poker-live", () => {
                 await expect(
                     display.getByTestId("poker-hand-winners"),
                 ).toContainText(/wins \d+\s*Everyone else folded/);
-                expect(sent).toEqual([]);
+                expect(
+                    sent.filter(
+                        (frame) => JSON.parse(frame).type !== "room_ping",
+                    ),
+                ).toEqual([]);
                 expect(received.length).toBeGreaterThan(0);
                 for (const raw of received) {
                     const message = JSON.parse(raw);
+                    if (message.type === "room_pong") continue;
                     expect(message.type).toBe("display:state");
                     if (
                         message.data.game?.type === "poker" ||

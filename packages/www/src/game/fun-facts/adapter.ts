@@ -1,32 +1,190 @@
-import type { FunFactsState } from "./types";
-import { funFactsClientMessageSchema, type FunFactsClientMessage } from "./messages";
-import { funFactsServer } from "./server";
-import { decodeGameClientMessageOrNull } from "~/effect/schema-helpers";
-import type { GameAdapterRegistration } from "~/game/shared/game-adapter-types";
+import { Schema } from "effect";
 
-export const funFactsRegistration: GameAdapterRegistration<FunFactsClientMessage> = {
+import { defineGame } from "~/game/shared/define-game";
+import {
+    emptyDataSchema,
+    nonNegativeIntSchema,
+} from "~/game/shared/wire-schemas";
+import {
+    endGameByHost,
+    initGame,
+    processAction,
+    removePlayer as removeFunFactsPlayer,
+} from "./engine";
+import { funFactsStateSchema } from "./schemas";
+import { getFunFactsTableView } from "./table-view";
+import { getPlayerViewFromTable } from "./views";
+
+export const funFactsModule = defineGame({
     gameTypes: ["fun_facts"],
-    create: (_gameType, stateRef, _adapterCtx) => {
-        const ref = stateRef as { current: FunFactsState | null };
+    prefix: "fun_facts",
+    stateSchema: funFactsStateSchema,
+    actions: {
+        next_question: Schema.Struct({
+            customQuestion: Schema.optionalKey(
+                Schema.mutableKey(Schema.String),
+            ),
+        }),
+        submit_answer: Schema.Struct({
+            answer: Schema.mutableKey(Schema.Number),
+        }),
+        close_answers: emptyDataSchema,
+        place_arrow: Schema.Struct({
+            position: Schema.mutableKey(nonNegativeIntSchema),
+        }),
+        next_round: emptyDataSchema,
+    },
+    init(players, ctx) {
+        if (ctx.hostId === null) {
+            throw new Error("Cannot init fun_facts: hostId is null");
+        }
+        return initGame(
+            players.map((player) => ({ id: player.id, name: player.name })),
+            ctx.hostId,
+            { shuffle: (items) => ctx.rng.shuffle(items) },
+        );
+    },
+    reduce(state, action, ctx) {
+        if (ctx.isHost && state.hostId !== ctx.playerId) {
+            state.hostId = ctx.playerId;
+        }
+
+        const engineAction =
+            action.type === "next_question"
+                ? {
+                      type: "next_question" as const,
+                      hostId: ctx.playerId,
+                      customQuestion: action.data.customQuestion,
+                  }
+                : action.type === "submit_answer"
+                  ? {
+                        type: "submit_answer" as const,
+                        playerId: ctx.playerId,
+                        answer: action.data.answer,
+                    }
+                  : action.type === "close_answers"
+                    ? {
+                          type: "close_answers" as const,
+                          hostId: ctx.playerId,
+                      }
+                    : action.type === "place_arrow"
+                      ? {
+                            type: "place_arrow" as const,
+                            playerId: ctx.playerId,
+                            position: action.data.position,
+                        }
+                      : {
+                            type: "next_round" as const,
+                            hostId: ctx.playerId,
+                        };
+
+        const result = processAction(state, engineAction, {
+            shuffle: (items) => ctx.rng.shuffle(items),
+        });
+        if (result.type === "error") {
+            return { ok: false, error: result.message };
+        }
+
         return {
-            messagePrefix: "fun_facts:",
-            decodeMessage: (json) =>
-                decodeGameClientMessageOrNull("fun_facts", funFactsClientMessageSchema, json, {
-                    operation: "game-room.fun-facts-message.decode",
-                    component: "fun-facts-transport",
-                }),
-            processMessage: (msg, broadcast, sendTo) =>
-                funFactsServer(ref).processMessage(msg, broadcast, sendTo),
-            sendStateToPlayer: (playerId, sendTo) =>
-                funFactsServer(ref).sendStateToPlayer(playerId, sendTo),
-            initGame: (players, hostId, broadcast, sendTo) => {
-                if (hostId === null) throw new Error("Cannot init fun_facts: hostId is null");
-                funFactsServer(ref).initGame(players, hostId, broadcast, sendTo);
-            },
-            removePlayer: (playerId, broadcast, sendTo) =>
-                funFactsServer(ref).removePlayer(playerId, broadcast, sendTo),
-            endGame: (broadcast, sendTo) =>
-                funFactsServer(ref).endGame(broadcast, sendTo),
+            ok: true,
+            state,
+            effects: [result],
+            gameOver:
+                result.type === "game_over"
+                    ? {
+                          teamScore: result.teamScore,
+                          maxScore: result.maxScore,
+                      }
+                    : undefined,
         };
     },
+    publicView: (state) => getFunFactsTableView(state),
+    toDisplayGame: (pub) => ({ type: "fun_facts", view: pub }),
+    playerView: (state, playerId, pub) =>
+        getPlayerViewFromTable(state, playerId, pub),
+    onPlayerLeave(state, playerId, ctx) {
+        if (ctx.hostId && state.hostId !== ctx.hostId) {
+            state.hostId = ctx.hostId;
+        }
+        const result = removeFunFactsPlayer(state, playerId);
+        return {
+            ok: true,
+            state,
+            gameOver:
+                result?.type === "game_over"
+                    ? {
+                          teamScore: result.teamScore,
+                          maxScore: result.maxScore,
+                      }
+                    : undefined,
+        };
+    },
+    onEnd(state) {
+        const result = endGameByHost(state);
+        return {
+            ok: true,
+            state,
+            gameOver:
+                result.type === "game_over"
+                    ? {
+                          teamScore: result.teamScore,
+                          maxScore: result.maxScore,
+                      }
+                    : undefined,
+        };
+    },
+    botAction(view, ctx) {
+        if (view.phase === "game_over") {
+            return null;
+        }
+
+        if (view.phase === "waiting" && ctx.isHost) {
+            return {
+                type: "next_question" as const,
+                data: {} as { customQuestion?: string },
+            };
+        }
+
+        if (view.phase === "answering") {
+            if (!view.hasAnswered) {
+                return {
+                    type: "submit_answer",
+                    data: { answer: ctx.rng.int(10, 90) },
+                };
+            }
+            if (
+                ctx.isHost &&
+                view.totalPlayers >= 2 &&
+                view.answeredCount >= view.totalPlayers
+            ) {
+                return { type: "close_answers", data: {} };
+            }
+            return null;
+        }
+
+        if (view.phase === "placing" && view.isMyTurn) {
+            const count = view.placedArrows.length;
+            const rawAnswer = view.myAnswer ?? 50;
+            const normalized = Math.max(0, Math.min(1, rawAnswer / 100));
+            const position = Math.min(
+                count,
+                Math.max(0, Math.round(normalized * count)),
+            );
+            return {
+                type: "place_arrow",
+                data: { position },
+            };
+        }
+
+        if (view.phase === "reveal" && ctx.isHost) {
+            return { type: "next_round", data: {} };
+        }
+
+        return null;
+    },
+});
+
+export const funFactsRegistration = {
+    gameTypes: funFactsModule.gameTypes,
+    create: funFactsModule.createAdapter,
 };

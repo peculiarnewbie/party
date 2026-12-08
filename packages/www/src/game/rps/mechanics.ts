@@ -58,18 +58,22 @@ export function createRound(
     return { roundNumber, matches, byePlayerId };
 }
 
-export function shuffle<T>(arr: T[]): T[] {
+export function shuffle<T>(
+    arr: readonly T[],
+    random: () => number = Math.random,
+): T[] {
     const result = [...arr];
     for (let i = result.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const j = Math.floor(random() * (i + 1));
         [result[i], result[j]] = [result[j], result[i]];
     }
     return result;
 }
 
 export function initGame(
-    players: { id: string; name: string }[],
+    players: readonly { id: string; name: string }[],
     bestOf: BestOf = 3,
+    random: () => number = Math.random,
 ): RpsState {
     const rpsPlayers: RpsPlayer[] = players.map((p) => ({
         id: p.id,
@@ -90,7 +94,10 @@ export function initGame(
         };
     }
 
-    const shuffledIds = shuffle(rpsPlayers.map((p) => p.id));
+    const shuffledIds = shuffle(
+        rpsPlayers.map((p) => p.id),
+        random,
+    );
     const round = createRound(shuffledIds, 1);
     const totalRounds = Math.ceil(Math.log2(players.length));
 

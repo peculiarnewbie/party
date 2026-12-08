@@ -10,6 +10,7 @@ import type { SchemaType } from "~/effect/schema-types";
 import { emptyDataSchema } from "~/game/shared/wire-schemas";
 import {
     nullablePlayerIdSchema,
+    parsePlayerId,
     playerIdSchema,
     type PlayerId,
 } from "~/game/shared/branded-ids";
@@ -174,6 +175,8 @@ export const messageTypes = [
     "resume_room",
     "restart_room",
     "select_game",
+    "add_bot",
+    "remove_bot",
     "start",
     "end",
     "return_to_lobby",
@@ -191,6 +194,7 @@ export const playerSchema = Schema.Struct({
     id: Schema.mutableKey(playerIdSchema),
     name: Schema.mutableKey(joinedPlayerNameSchema),
     score: Schema.optionalKey(Schema.mutableKey(Schema.Number)),
+    isBot: Schema.optionalKey(Schema.mutableKey(Schema.Boolean)),
 });
 
 export const gameParticipantSchema = Schema.Struct({
@@ -343,6 +347,26 @@ export const clientMessageSchema = Schema.Union([
     Schema.Struct({
         playerId: Schema.mutableKey(playerIdSchema),
         playerName: Schema.mutableKey(playerNameSchema),
+        type: Schema.mutableKey(Schema.Literal("add_bot")),
+        data: Schema.mutableKey(
+            Schema.Struct({
+                name: Schema.optionalKey(playerNameSchema),
+            }),
+        ),
+    }),
+    Schema.Struct({
+        playerId: Schema.mutableKey(playerIdSchema),
+        playerName: Schema.mutableKey(playerNameSchema),
+        type: Schema.mutableKey(Schema.Literal("remove_bot")),
+        data: Schema.mutableKey(
+            Schema.Struct({
+                botId: playerIdSchema,
+            }),
+        ),
+    }),
+    Schema.Struct({
+        playerId: Schema.mutableKey(playerIdSchema),
+        playerName: Schema.mutableKey(playerNameSchema),
         type: Schema.mutableKey(Schema.Literal("start")),
         data: Schema.mutableKey(emptyDataSchema),
     }),
@@ -456,6 +480,39 @@ function canStartGame(
     return { ok: true };
 }
 
+const BOT_NAME_POOL = [
+    "Ada Bot",
+    "Turing Bot",
+    "Hopper Bot",
+    "Euler Bot",
+    "Shannon Bot",
+    "Knuth Bot",
+    "Babbage Bot",
+    "Lovelace Bot",
+    "Pascal Bot",
+    "Gauss Bot",
+] as const;
+
+const MAX_ROOM_PLAYERS_WITH_BOTS = 20;
+
+function pickBotName(existingPlayers: readonly Player[], requested?: string): string {
+    const trimmed = requested?.trim();
+    if (trimmed && trimmed.length > 0) {
+        return trimmed.slice(0, 40);
+    }
+    const usedNames = new Set(existingPlayers.map((player) => player.name));
+    for (const candidate of BOT_NAME_POOL) {
+        if (!usedNames.has(candidate)) {
+            return candidate;
+        }
+    }
+    let counter = 1;
+    while (usedNames.has(`Bot ${counter}`)) {
+        counter += 1;
+    }
+    return `Bot ${counter}`;
+}
+
 export const server = (state: GameState) => {
     const broadcastRoomState = (broadcast: (msg: string) => void) => {
         broadcast(
@@ -467,7 +524,7 @@ export const server = (state: GameState) => {
     };
 
     const assignNextHost = () => {
-        state.hostId = state.players[0]?.id ?? null;
+        state.hostId = state.players.find((player) => !player.isBot)?.id ?? null;
         return state.hostId;
     };
 
@@ -518,6 +575,30 @@ export const server = (state: GameState) => {
             return { kind: "none" };
         }
 
+        if (type === "add_bot") {
+            if (state.phase !== "lobby" || state.hostId !== playerId) {
+                return { kind: "none" };
+            }
+
+            const added = s.addBot(parsed.data.name);
+            if (added) {
+                maybeBroadcastRoomState();
+            }
+            return { kind: "none" };
+        }
+
+        if (type === "remove_bot") {
+            if (state.phase !== "lobby" || state.hostId !== playerId) {
+                return { kind: "none" };
+            }
+
+            const removed = s.removeBot(parsed.data.botId);
+            if (removed) {
+                maybeBroadcastRoomState();
+            }
+            return { kind: "none" };
+        }
+
         if (type === "start") {
             if (state.phase !== "lobby" || state.hostId !== playerId) {
                 return { kind: "none" };
@@ -530,16 +611,21 @@ export const server = (state: GameState) => {
             ) {
                 return { kind: "none" };
             }
-            const eligiblePlayerCount = opts?.isPlayerConnected
-                ? state.players.filter((player) =>
-                      opts.isPlayerConnected!(player.id),
-                  ).length
-                : state.players.filter(
-                      (player) =>
-                          !state.recovery.offline.some(
-                              (entry) => entry.playerId === player.id,
-                          ),
-                  ).length;
+            const isConnectedHuman = (player: Player) =>
+                !player.isBot &&
+                (opts?.isPlayerConnected
+                    ? opts.isPlayerConnected(player.id)
+                    : !state.recovery.offline.some(
+                          (entry) => entry.playerId === player.id,
+                      ));
+            const connectedHumanCount =
+                state.players.filter(isConnectedHuman).length;
+            if (connectedHumanCount < 1) {
+                return { kind: "none" };
+            }
+            const eligiblePlayerCount = state.players.filter(
+                (player) => player.isBot === true || isConnectedHuman(player),
+            ).length;
             const validation = canStartGame(
                 state.selectedGameType,
                 eligiblePlayerCount,
@@ -627,6 +713,39 @@ export const server = (state: GameState) => {
             }
 
             return state.players;
+        },
+
+        addBot: (name?: string): Player | null => {
+            const maxAllowed = Math.min(
+                GAME_RULES[state.selectedGameType].maxPlayers ??
+                    MAX_ROOM_PLAYERS_WITH_BOTS,
+                MAX_ROOM_PLAYERS_WITH_BOTS,
+            );
+            if (state.players.length >= maxAllowed) {
+                return null;
+            }
+            const botId = parsePlayerId(
+                `bot_${crypto.randomUUID().slice(0, 8)}`,
+            );
+            const bot: Player = {
+                id: botId,
+                name: pickBotName(state.players, name),
+                score: 0,
+                isBot: true,
+            };
+            state.players.push(bot);
+            return bot;
+        },
+
+        removeBot: (botId: PlayerId): boolean => {
+            const index = state.players.findIndex(
+                (player) => player.id === botId && player.isBot === true,
+            );
+            if (index < 0) {
+                return false;
+            }
+            state.players.splice(index, 1);
+            return true;
         },
 
         getPlayers: () => state.players,

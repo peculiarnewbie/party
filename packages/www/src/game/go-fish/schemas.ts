@@ -165,6 +165,14 @@ export const goFishServerMessageSchema = Schema.Union([
         type: Schema.mutableKey(Schema.Literal("go_fish:game_over")),
         data: Schema.mutableKey(goFishGameOverPayloadSchema),
     }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("go_fish:error")),
+        data: Schema.mutableKey(
+            Schema.Struct({
+                message: Schema.mutableKey(Schema.String),
+            }),
+        ),
+    }),
 ]);
 
 export type TurnPhase = SchemaType<typeof turnPhaseSchema>;

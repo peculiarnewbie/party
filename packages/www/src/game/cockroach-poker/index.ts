@@ -27,4 +27,4 @@ export {
     decodeCockroachPokerSideMessage,
     encodeCockroachPokerServerMessage,
 } from "./schemas";
-export { cockroachPokerServer } from "./server";
+export { cockroachPokerModule, cockroachPokerRegistration } from "./adapter";

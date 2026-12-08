@@ -40,4 +40,4 @@ export {
     spicyPlayerViewSchema,
 } from "./messages";
 
-export { spicyServer } from "./server";
+export { spicyModule } from "./adapter";

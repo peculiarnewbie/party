@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { decodeUnknownSync, encodeJsonMessage } from "~/effect/schema-helpers";
+import { decodeUnknownSync } from "~/effect/schema-helpers";
 import type { SchemaType } from "~/effect/schema-types";
 
 import { serverMessageWithData } from "./wire-schemas";
@@ -89,8 +89,8 @@ export function createServerMessageDecoder<
 }
 
 export function encodeGameServerMessage<ServerSchema extends Schema.Top>(
-    serverSchema: ServerSchema,
+    _serverSchema: ServerSchema,
     message: SchemaType<ServerSchema>,
 ): string {
-    return encodeJsonMessage(serverSchema, message);
+    return JSON.stringify(message);
 }

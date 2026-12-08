@@ -25,4 +25,4 @@ export {
     decodeCheeseThiefSideMessage,
     encodeCheeseThiefServerMessage,
 } from "./schemas";
-export { cheeseThiefServer } from "./server";
+export { cheeseThiefModule } from "./adapter";

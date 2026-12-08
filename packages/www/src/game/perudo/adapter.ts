@@ -1,84 +1,255 @@
-import type { PerudoState } from "./types";
+import { Schema } from "effect";
+
+import { defineGame } from "~/game/shared/define-game";
+import type { Rng } from "~/game/shared/rng";
+import { emptyDataSchema, positiveIntSchema } from "~/game/shared/wire-schemas";
 import {
-    perudoClientMessageSchema,
-    type PerudoClientMessage,
-} from "./messages";
-import { perudoServer } from "./server";
-import { decodeGameClientMessageOrNull } from "~/effect/schema-helpers";
-import type { GameAdapterRegistration } from "~/game/shared/game-adapter-types";
-import { createGameTimer } from "~/game/shared/game-timer";
+    endGameByHost,
+    finishReveal,
+    initGame,
+    openBidding,
+    processAction,
+    removePlayer as removePerudoPlayer,
+} from "./engine";
+import { perudoFaceValues, perudoStateSchema } from "./schemas";
+import { getPerudoTableView } from "./table-view";
+import type { FaceValue } from "./types";
+import { getPlayerView, type PerudoPlayerView } from "./views";
 
 const PERUDO_REVEAL_DELAY_MS = 4_500;
+const FACES: readonly FaceValue[] = [1, 2, 3, 4, 5, 6];
+const faceValueSchema = Schema.Literals(perudoFaceValues);
 
-export const perudoRegistration: GameAdapterRegistration<PerudoClientMessage> =
-    {
-        gameTypes: ["perudo"],
-        create: (_gameType, stateRef, adapterCtx) => {
-            const ref = stateRef as { current: PerudoState | null };
-            let timerArmed = false;
-            const gameTimer = createGameTimer(
-                adapterCtx,
-                PERUDO_REVEAL_DELAY_MS,
-                (broadcast, sendTo) => {
-                    timerArmed = false;
-                    perudoServer(ref, options).finishReveal(broadcast, sendTo);
-                    adapterCtx?.persistGameSnapshot();
-                },
+function countMatchingDice(
+    dice: readonly FaceValue[],
+    faceValue: FaceValue,
+    palificoRound: boolean,
+): number {
+    let count = 0;
+    for (const die of dice) {
+        if (die === faceValue || (!palificoRound && die === 1)) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+function estimateTotalForFace(
+    myDice: readonly FaceValue[],
+    totalDiceInPlay: number,
+    faceValue: FaceValue,
+    palificoRound: boolean,
+): number {
+    const myMatches = countMatchingDice(myDice, faceValue, palificoRound);
+    const unknownDice = Math.max(0, totalDiceInPlay - myDice.length);
+    const matchProbability = !palificoRound && faceValue !== 1 ? 1 / 3 : 1 / 6;
+    return myMatches + unknownDice * matchProbability;
+}
+
+function choosePerudoBotAction(
+    view: PerudoPlayerView,
+    rng: Rng,
+):
+    | { type: "bid"; data: { quantity: number; faceValue: FaceValue } }
+    | { type: "challenge"; data: Record<string, never> }
+    | null {
+    if (!view.canBid) {
+        return null;
+    }
+
+    const me = view.players.find((player) => player.id === view.myId);
+    const myDice: readonly FaceValue[] = me?.dice ?? [];
+    const currentBid = view.currentBid;
+
+    if (currentBid !== null) {
+        const currentExpected = estimateTotalForFace(
+            myDice,
+            view.totalDiceInPlay,
+            currentBid.faceValue,
+            view.palificoRound,
+        );
+
+        const candidates: {
+            quantity: number;
+            faceValue: FaceValue;
+            margin: number;
+            score: number;
+        }[] = [];
+
+        for (const faceValue of FACES) {
+            const minQuantity =
+                faceValue > currentBid.faceValue
+                    ? currentBid.quantity
+                    : currentBid.quantity + 1;
+            if (minQuantity > view.totalDiceInPlay) {
+                continue;
+            }
+            const expected = estimateTotalForFace(
+                myDice,
+                view.totalDiceInPlay,
+                faceValue,
+                view.palificoRound,
             );
-            const scheduleFinishReveal = gameTimer.schedule
-                ? (
-                      broadcast: (msg: string) => void,
-                      sendTo: (playerId: string, msg: string) => void,
-                  ) => {
-                      timerArmed = true;
-                      gameTimer.schedule?.(broadcast, sendTo);
-                  }
-                : undefined;
-            const options = { scheduleFinishReveal };
-            return {
-                messagePrefix: "perudo:",
-                decodeMessage: (json) =>
-                    decodeGameClientMessageOrNull(
-                        "perudo",
-                        perudoClientMessageSchema,
-                        json,
-                        {
-                            operation: "game-room.perudo-message.decode",
-                            component: "perudo-transport",
-                        },
-                    ),
-                processMessage: (msg, broadcast, sendTo) =>
-                    perudoServer(ref, options).processMessage(
-                        msg,
-                        broadcast,
-                        sendTo,
-                    ),
-                sendStateToPlayer: (playerId, sendTo) =>
-                    perudoServer(ref, options).sendStateToPlayer(
-                        playerId,
-                        sendTo,
-                    ),
-                initGame: (players, _hostId, broadcast, sendTo) =>
-                    perudoServer(ref, options).initGame(
-                        players,
-                        broadcast,
-                        sendTo,
-                    ),
-                removePlayer: (playerId, broadcast, sendTo) =>
-                    perudoServer(ref, options).removePlayer(
-                        playerId,
-                        broadcast,
-                        sendTo,
-                    ),
-                endGame: (broadcast, sendTo) => {
-                    gameTimer.clear();
-                    perudoServer(ref, options).endGame(broadcast, sendTo);
-                },
-                resumeGame: (broadcast, sendTo) => {
-                    if (ref.current?.phase === "revealing" && !timerArmed) {
-                        scheduleFinishReveal?.(broadcast, sendTo);
-                    }
-                },
-            };
-        },
+            const margin = expected - minQuantity;
+            candidates.push({
+                quantity: minQuantity,
+                faceValue,
+                margin,
+                score: margin + rng.next() * 0.25,
+            });
+        }
+
+        if (candidates.length === 0) {
+            return { type: "challenge", data: {} };
+        }
+
+        if (
+            currentBid.quantity > currentExpected + 1.5 ||
+            (currentBid.quantity > currentExpected + 0.8 && rng.next() < 0.35)
+        ) {
+            return { type: "challenge", data: {} };
+        }
+
+        candidates.sort((a, b) => b.score - a.score);
+        const best = candidates[0];
+        if (best.margin < -1.5) {
+            return { type: "challenge", data: {} };
+        }
+
+        return {
+            type: "bid",
+            data: { quantity: best.quantity, faceValue: best.faceValue },
+        };
+    }
+
+    let bestFace: FaceValue = 2;
+    let bestExpected = -1;
+    let bestScore = -1;
+
+    for (const faceValue of FACES) {
+        const expected = estimateTotalForFace(
+            myDice,
+            view.totalDiceInPlay,
+            faceValue,
+            view.palificoRound,
+        );
+        const score = expected + rng.next() * 0.25;
+        if (score > bestScore) {
+            bestScore = score;
+            bestExpected = expected;
+            bestFace = faceValue;
+        }
+    }
+
+    let quantity = Math.max(
+        1,
+        Math.min(view.totalDiceInPlay, Math.floor(bestExpected)),
+    );
+    if (quantity > 1 && rng.next() < 0.2) {
+        quantity -= 1;
+    }
+
+    return {
+        type: "bid",
+        data: { quantity, faceValue: bestFace },
     };
+}
+
+export const perudoModule = defineGame({
+    gameTypes: ["perudo"],
+    prefix: "perudo",
+    stateSchema: perudoStateSchema,
+    actions: {
+        bid: Schema.Struct({
+            quantity: Schema.mutableKey(positiveIntSchema),
+            faceValue: Schema.mutableKey(faceValueSchema),
+        }),
+        challenge: emptyDataSchema,
+        start_round: emptyDataSchema,
+    },
+    init(players, ctx) {
+        return initGame(
+            players.map((player) => ({ id: player.id, name: player.name })),
+            () => ctx.rng.rollDie(6),
+        );
+    },
+    reduce(state, action, ctx) {
+        if (action.type === "start_round") {
+            const result = openBidding(state);
+            if (result.type === "error") {
+                return { ok: false, error: result.message };
+            }
+            return { ok: true, state, effects: [result] };
+        }
+
+        const engineAction =
+            action.type === "bid"
+                ? {
+                      type: "bid" as const,
+                      playerId: ctx.playerId,
+                      quantity: action.data.quantity,
+                      faceValue: action.data.faceValue as FaceValue,
+                  }
+                : {
+                      type: "challenge" as const,
+                      playerId: ctx.playerId,
+                  };
+
+        const result = processAction(state, engineAction, () =>
+            ctx.rng.rollDie(6),
+        );
+        if (result.type === "error") {
+            return { ok: false, error: result.message };
+        }
+
+        return {
+            ok: true,
+            state,
+            effects: [result],
+            gameOver:
+                result.type === "game_over"
+                    ? { winners: result.winners }
+                    : undefined,
+        };
+    },
+    publicView: (state) => getPerudoTableView(state),
+    toDisplayGame: (pub) => ({ type: "perudo", view: pub }),
+    playerView: (state, playerId, pub) => getPlayerView(state, playerId, pub),
+    nextTickDelayMs: (state) =>
+        state.phase === "revealing" ? PERUDO_REVEAL_DELAY_MS : null,
+    onTick(state, ctx) {
+        const result = finishReveal(state, () => ctx.rng.rollDie(6));
+        if (result.type === "error") {
+            return { ok: false, error: result.message };
+        }
+        return { ok: true, state, effects: [result] };
+    },
+    onPlayerLeave(state, playerId) {
+        const result = removePerudoPlayer(state, playerId);
+        return {
+            ok: true,
+            state,
+            gameOver:
+                result?.type === "game_over"
+                    ? { winners: result.winners }
+                    : undefined,
+        };
+    },
+    onEnd(state) {
+        const result = endGameByHost(state);
+        return {
+            ok: true,
+            state,
+            gameOver:
+                result.type === "game_over"
+                    ? { winners: result.winners }
+                    : undefined,
+        };
+    },
+    botAction: (view, ctx) => choosePerudoBotAction(view, ctx.rng),
+});
+
+export const perudoRegistration = {
+    gameTypes: ["perudo"] as const,
+    create: perudoModule.createAdapter,
+};

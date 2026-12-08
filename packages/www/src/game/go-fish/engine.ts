@@ -124,6 +124,7 @@ function advanceToNextPlayer(state: GoFishState): void {
     }
 
     state.currentPlayerIndex = next;
+    handleEmptyHand(state, state.players[next]);
     state.turnPhase = "awaiting_ask";
 }
 
@@ -285,7 +286,11 @@ export function processAction(
 
         if (drewAskedRank) {
             handleEmptyHand(state, currentPlayer);
-            state.turnPhase = "awaiting_ask";
+            if (currentPlayer.hand.length === 0 && state.drawPile.length === 0) {
+                advanceToNextPlayer(state);
+            } else {
+                state.turnPhase = "awaiting_ask";
+            }
         } else {
             advanceToNextPlayer(state);
         }

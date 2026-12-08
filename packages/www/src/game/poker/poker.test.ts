@@ -13,7 +13,7 @@ import {
     startNextHand,
 } from "./engine";
 import { getPlayerView } from "./views";
-import { pokerServer } from "./server";
+import { pokerModule } from "./adapter";
 import type { Card } from "~/assets/card-deck/types";
 import type { PokerPlayer, PokerState } from "./types";
 
@@ -554,7 +554,7 @@ describe("poker disconnect grace expiry", () => {
     });
 });
 
-describe("pokerServer.sendStateToPlayer", () => {
+describe("pokerModule.sendStateToPlayer", () => {
     it("sends encoded player view respecting visibilityMode", () => {
         const state = initGame(
             [
@@ -568,14 +568,12 @@ describe("pokerServer.sendStateToPlayer", () => {
             sent.push({ playerId, msg });
         };
 
-        pokerServer({ current: state }, { visibilityMode: "standard" }).sendStateToPlayer(
-            "a",
-            sendTo,
-        );
-        pokerServer({ current: state }, { visibilityMode: "backwards" }).sendStateToPlayer(
-            "a",
-            sendTo,
-        );
+        pokerModule
+            .createAdapter("poker", { current: state })
+            .sendStateToPlayer("a", sendTo);
+        pokerModule
+            .createAdapter("backwards_poker", { current: state })
+            .sendStateToPlayer("a", sendTo);
 
         expect(sent).toHaveLength(2);
         const standardMsg = JSON.parse(sent[0].msg);

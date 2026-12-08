@@ -3,7 +3,7 @@ import { Schema } from "effect";
 import { initGame } from "./engine";
 import { getSkullTableView, skullTableViewSchema } from "./table-view";
 import { skullStateSchema } from "./schemas";
-import { skullServer } from "./server";
+import { skullModule } from "./adapter";
 
 const players = Array.from({ length: 6 }, (_, index) => ({
     id: `p${index}`,
@@ -64,10 +64,9 @@ describe("Skull public table", () => {
             JSON.parse(JSON.stringify(state)),
         );
         const messages: string[] = [];
-        skullServer({ current: restored }).sendStateToPlayer(
-            "p0",
-            (_, message) => messages.push(message),
-        );
+        skullModule
+            .createAdapter("skull", { current: restored })
+            .sendStateToPlayer("p0", (_, message) => messages.push(message));
         expect(JSON.parse(messages[0]).data.lastPublicResult).toEqual(
             state.lastPublicResult,
         );

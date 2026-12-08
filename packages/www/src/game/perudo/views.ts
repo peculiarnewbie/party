@@ -1,12 +1,94 @@
 import type { PerudoState, FaceValue } from "./types";
 import type { PerudoPlayerInfo, PerudoPlayerView } from "./schemas";
+import type { PerudoTableView } from "./table-view";
 
 export type { PerudoPlayerInfo, PerudoPlayerView };
+
+function computeNextHigherBid(
+    phase: PerudoState["phase"],
+    currentBid: PerudoState["currentBid"],
+    totalDiceInPlay: number,
+): { quantity: number; faceValue: FaceValue } | null {
+    if (phase === "bidding" && currentBid) {
+        if (currentBid.quantity < totalDiceInPlay) {
+            return {
+                quantity: currentBid.quantity + 1,
+                faceValue: currentBid.faceValue,
+            };
+        }
+        if (currentBid.faceValue < 6) {
+            return {
+                quantity: currentBid.quantity,
+                faceValue: (currentBid.faceValue + 1) as FaceValue,
+            };
+        }
+        return null;
+    }
+    if (phase === "round_start" || phase === "bidding") {
+        return { quantity: 1, faceValue: 1 as FaceValue };
+    }
+    return null;
+}
 
 export function getPlayerView(
     state: PerudoState,
     playerId: string | null,
+    publicView?: PerudoTableView,
 ): PerudoPlayerView {
+    if (publicView) {
+        const isMyTurn =
+            playerId !== null && publicView.currentPlayerId === playerId;
+        const players: PerudoPlayerInfo[] =
+            publicView.phase === "revealing" || playerId === null
+                ? publicView.players
+                : publicView.players.map((p) => {
+                      if (p.id !== playerId || p.eliminated) {
+                          return p;
+                      }
+                      const rawPlayer = state.players.find(
+                          (candidate) => candidate.id === playerId,
+                      );
+                      return {
+                          ...p,
+                          dice: rawPlayer ? [...rawPlayer.dice] : null,
+                      };
+                  });
+
+        const canChallenge =
+            isMyTurn &&
+            publicView.phase === "bidding" &&
+            publicView.currentBid !== null;
+        const mustBet = isMyTurn && publicView.phase === "round_start";
+        const canBid =
+            isMyTurn &&
+            (publicView.phase === "bidding" ||
+                publicView.phase === "round_start");
+
+        return {
+            myId: playerId ?? "",
+            phase: publicView.phase,
+            roundNumber: publicView.roundNumber,
+            currentBid: publicView.currentBid,
+            bidHistory: publicView.bidHistory,
+            palificoRound: publicView.palificoRound,
+            lastChallengeResult: publicView.lastChallengeResult,
+            winners: publicView.winners,
+            totalDiceInPlay: publicView.totalDiceInPlay,
+            revealTimerActive: publicView.revealTimerActive,
+            isMyTurn,
+            currentPlayerId: publicView.currentPlayerId,
+            players,
+            canBid,
+            canChallenge,
+            mustBet,
+            nextHigherBid: computeNextHigherBid(
+                publicView.phase,
+                publicView.currentBid,
+                publicView.totalDiceInPlay,
+            ),
+        };
+    }
+
     const activePlayers = state.players.filter((p) => !p.eliminated);
     const currentPlayer =
         activePlayers[

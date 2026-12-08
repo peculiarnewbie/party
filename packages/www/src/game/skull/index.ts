@@ -33,4 +33,4 @@ export {
     decodeSkullSideMessage,
     encodeSkullServerMessage,
 } from "./messages";
-export { skullServer } from "./server";
+export { skullModule } from "./adapter";

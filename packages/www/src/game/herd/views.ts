@@ -5,6 +5,7 @@ import type {
     HerdPlayerInfo,
     HerdPlayerView,
 } from "./schemas";
+import type { HerdTableView } from "./table-view";
 
 export type { HerdPlayerInfo, AnswerGroupView, HerdPlayerView };
 
@@ -31,6 +32,61 @@ function toGroupView(group: AnswerGroup, state: HerdState): AnswerGroupView {
                 count: answer.playerIds.length,
             }),
         ),
+    };
+}
+
+export function getPlayerViewFromTable(
+    state: HerdState,
+    playerId: string,
+    table: HerdTableView,
+): HerdPlayerView {
+    const isHost = playerId === state.hostId;
+    const answeredCount = Object.keys(state.answers).length;
+
+    let myAnswer: string | null = null;
+    let hasAnswered = false;
+    if (!isHost && state.answers[playerId] !== undefined) {
+        myAnswer = state.answers[playerId];
+        hasAnswered = true;
+    }
+
+    const answerGroups: AnswerGroupView[] =
+        state.phase === "reveal" ||
+        state.phase === "scored" ||
+        state.phase === "game_over"
+            ? table.answerGroups.map((group) => ({
+                  ...group,
+                  playerNames: [...group.playerNames],
+                  playerIds: [...group.playerIds],
+                  answers: group.answers.map((entry) => ({ ...entry })),
+              }))
+            : [];
+
+    return {
+        myId: playerId,
+        isHost,
+        phase: table.phase,
+        roundNumber: table.roundNumber,
+        currentQuestion: state.currentQuestion,
+        players: table.players.map((p) => ({
+            id: p.id,
+            name: p.name,
+            score: p.score,
+            hasPinkCow: p.hasPinkCow,
+        })),
+        pinkCowEnabled: table.pinkCowEnabled,
+        pinkCowHolderId: table.pinkCowHolderId,
+        winnerId: table.winnerId,
+        winScore: table.winScore,
+        myAnswer,
+        hasAnswered,
+        answeredCount,
+        totalPlayers: state.players.length,
+        answerGroups,
+        lastRoundResult: state.lastRoundResult,
+        previewRoundResult:
+            state.phase === "reveal" ? calculateScoring(state) : null,
+        leaderboard: table.leaderboard.map((p) => ({ ...p })),
     };
 }
 

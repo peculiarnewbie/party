@@ -42,4 +42,4 @@ export {
     perudoStateSchema,
     perudoPlayerViewSchema,
 } from "./schemas";
-export { perudoServer } from "./server";
+export { perudoModule, perudoRegistration } from "./adapter";

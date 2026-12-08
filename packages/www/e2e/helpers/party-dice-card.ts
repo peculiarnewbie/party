@@ -170,11 +170,17 @@ export function defineDiceCardPartyTest(gameType: "yahtzee" | "go_fish") {
             });
             await display.reload();
             await expect(table).toBeVisible();
-            expect(sent).toEqual([]);
+            expect(
+                sent.filter(
+                    (frame) => JSON.parse(frame).type !== "room_ping",
+                ),
+            ).toEqual([]);
             expect(errors).toEqual([]);
             for (const frame of received) {
+                const parsed = JSON.parse(frame);
+                if (parsed.type === "room_pong") continue;
                 const view = Schema.decodeUnknownSync(displayMessageSchema)(
-                    JSON.parse(frame),
+                    parsed,
                 ).data.game?.view;
                 if (!view) continue;
                 expect(view).not.toHaveProperty("myId");

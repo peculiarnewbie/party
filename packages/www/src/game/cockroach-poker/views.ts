@@ -4,6 +4,7 @@ import type {
     CockroachPokerPlayerView,
     OfferChainView,
 } from "./schemas";
+import type { CockroachPokerTableView } from "./table-view";
 
 export type {
     CockroachPokerPlayerInfo,
@@ -14,15 +15,18 @@ export type {
 export function getPlayerView(
     state: CockroachPokerState,
     playerId: string,
+    tableView?: CockroachPokerTableView,
 ): CockroachPokerPlayerView {
     const me = state.players.find((p) => p.id === playerId);
 
-    const players = state.players.map((p) => ({
-        id: p.id,
-        name: p.name,
-        handCount: p.hand.length,
-        faceUpCards: [...p.faceUpCards],
-    }));
+    const players =
+        tableView?.players ??
+        state.players.map((p) => ({
+            id: p.id,
+            name: p.name,
+            handCount: p.hand.length,
+            faceUpCards: [...p.faceUpCards],
+        }));
 
     const myHand = me ? [...me.hand] : [];
 
@@ -64,15 +68,15 @@ export function getPlayerView(
 
     return {
         myId: playerId,
-        phase: state.phase,
-        activePlayerId: state.activePlayerId,
+        phase: tableView?.phase ?? state.phase,
+        activePlayerId: tableView?.activePlayerId ?? state.activePlayerId,
         isMyTurn: playerId === state.activePlayerId,
         players,
         myHand,
         offerChain,
-        loserId: state.loserId,
-        loseReason: state.loseReason,
-        lastResult: state.lastResult,
+        loserId: tableView?.loserId ?? state.loserId,
+        loseReason: tableView?.loseReason ?? state.loseReason,
+        lastResult: tableView?.lastResult ?? state.lastResult,
         validPassTargets,
         validOfferTargets,
     };

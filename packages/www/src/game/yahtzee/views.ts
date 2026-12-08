@@ -1,14 +1,11 @@
 import type {
     Dice,
     HeldDice,
-    LyingClaim,
-    LyingTurnReveal,
     ScoringCategory,
-    YahtzeeMode,
-    YahtzeePhase,
     YahtzeePlayerInfo,
     YahtzeePlayerView,
 } from "./schemas";
+import type { YahtzeeTableView } from "./table-view";
 import type { YahtzeeState } from "./types";
 import { SCORING_CATEGORIES } from "./types";
 import {
@@ -23,20 +20,23 @@ export type { YahtzeePlayerInfo, YahtzeePlayerView };
 export function getPlayerView(
     state: YahtzeeState,
     playerId: string,
+    publicView?: YahtzeeTableView | null,
 ): YahtzeePlayerView {
     const currentPlayer = state.players[state.currentPlayerIndex];
     const isMyTurn = currentPlayer?.id === playerId;
 
-    const players: YahtzeePlayerInfo[] = state.players.map((p) => ({
-        id: p.id,
-        name: p.name,
-        scorecard: { ...p.scorecard },
-        yahtzeeBonus: p.yahtzeeBonus,
-        penaltyPoints: p.penaltyPoints,
-        upperTotal: getUpperSectionTotal(p.scorecard),
-        upperBonus: getUpperBonus(p.scorecard),
-        totalScore: getTotalScore(p),
-    }));
+    const players: YahtzeePlayerInfo[] = publicView
+        ? publicView.players
+        : state.players.map((p) => ({
+              id: p.id,
+              name: p.name,
+              scorecard: { ...p.scorecard },
+              yahtzeeBonus: p.yahtzeeBonus,
+              penaltyPoints: p.penaltyPoints,
+              upperTotal: getUpperSectionTotal(p.scorecard),
+              upperBonus: getUpperBonus(p.scorecard),
+              totalScore: getTotalScore(p),
+          }));
 
     let potentialScores: Partial<Record<ScoringCategory, number>> | null = null;
     let suggestedCategories: ScoringCategory[] = [];

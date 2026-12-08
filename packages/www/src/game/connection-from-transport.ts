@@ -27,6 +27,7 @@ export function createGameConnectionFromTransport<
     transport: RoomTransport,
     options: CreateGameConnectionOptions<ViewSchema, ServerSchema, TStateType>,
 ): GameConnection<SchemaType<ViewSchema>, TOutgoing, TEvent> {
+    let latestVersion: number | undefined;
     const [view, setView] = createSignal<SchemaType<ViewSchema> | null>(() => {
         const cached = transport.latest(options.stateType);
         if (
@@ -35,12 +36,18 @@ export function createGameConnectionFromTransport<
             !("data" in cached)
         )
             return null;
+        if ("_v" in cached && typeof cached._v === "number") {
+            latestVersion = cached._v;
+        }
         try {
             return decodeUnknownSync(options.playerViewSchema, cached.data);
         } catch {
             return null;
         }
     });
+    const [error, setError] = createSignal<string | null>(null);
+    const clearError = () => setError(null);
+    const errorType = `${options.prefix}error`;
     const handlers = new Set<(event: TEvent) => void>();
 
     const handleMessage = (raw: Record<string, unknown>) => {
@@ -58,11 +65,27 @@ export function createGameConnectionFromTransport<
         }
 
         if (message.type === options.stateType) {
+            if (typeof raw._v === "number") {
+                latestVersion = raw._v;
+            }
             const data = (
                 message as unknown as { data: SchemaType<ViewSchema> }
             ).data;
+            setError(null);
             setView(() => data);
             return;
+        }
+
+        if (message.type === errorType) {
+            const payload = (message as unknown as { data?: unknown }).data;
+            if (
+                typeof payload === "object" &&
+                payload !== null &&
+                "message" in payload &&
+                typeof (payload as { message: unknown }).message === "string"
+            ) {
+                setError((payload as { message: string }).message);
+            }
         }
 
         for (const handler of handlers) {
@@ -74,12 +97,18 @@ export function createGameConnectionFromTransport<
 
     return {
         view,
+        error,
+        clearError,
         send: (message) => {
+            setError(null);
             const env = options.envelope();
             transport.send({
                 ...message,
                 playerId: env.playerId,
                 playerName: env.playerName,
+                ...(latestVersion !== undefined
+                    ? { expectedVersion: latestVersion }
+                    : {}),
             });
         },
         subscribe: (handler) => {

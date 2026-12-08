@@ -44,19 +44,25 @@ function buildObservations(
 function assignRoles(
     inputPlayers: { id: string; name: string }[],
     existingScores?: Record<string, number>,
+    opts?: {
+        shuffle?: <T>(arr: T[]) => T[];
+        rollDie?: () => number;
+    },
 ): {
     players: CheeseThiefPlayer[];
     thiefId: string;
     followerIds: string[];
     observations: Record<string, string[]>;
 } {
-    const shuffled = shuffle(inputPlayers);
+    const shuffleFn = opts?.shuffle ?? shuffle;
+    const rollDieFn = opts?.rollDie ?? rollDie;
+    const shuffled = shuffleFn(inputPlayers);
     const thiefIndex = 0;
     const thiefId = shuffled[thiefIndex].id;
 
     const players: CheeseThiefPlayer[] = shuffled.map((p, i) => {
         const isThief = i === thiefIndex;
-        const dieValue = isThief ? THIEF_WAKE_TIME : rollDie();
+        const dieValue = isThief ? THIEF_WAKE_TIME : rollDieFn();
         return {
             id: p.id,
             name: p.name,
@@ -83,9 +89,16 @@ function assignRoles(
 export function initGame(
     inputPlayers: { id: string; name: string }[],
     hostId: string,
+    opts?: {
+        shuffle?: <T>(arr: T[]) => T[];
+        rollDie?: () => number;
+    },
 ): CheeseThiefState {
-    const { players, thiefId, followerIds, observations } =
-        assignRoles(inputPlayers);
+    const { players, thiefId, followerIds, observations } = assignRoles(
+        inputPlayers,
+        undefined,
+        opts,
+    );
 
     return {
         players,
@@ -135,6 +148,10 @@ function computeVoteResult(state: CheeseThiefState): VoteResult {
 export function processAction(
     state: CheeseThiefState,
     action: CheeseThiefAction,
+    opts?: {
+        shuffle?: <T>(arr: T[]) => T[];
+        rollDie?: () => number;
+    },
 ): CheeseThiefResult {
     if (action.type === "start_day") {
         if (state.phase !== "night") {
@@ -265,6 +282,7 @@ export function processAction(
         const { players, thiefId, followerIds, observations } = assignRoles(
             inputPlayers,
             existingScores,
+            opts,
         );
 
         state.players = players;

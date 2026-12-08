@@ -29,12 +29,13 @@ export function getTableView(state: SixNimmtState): SixNimmtTableView {
 export function getPlayerView(
     state: SixNimmtState,
     playerId: string,
+    tableView: SixNimmtTableView = getTableView(state),
 ): SixNimmtPlayerView {
     const player = state.players.find(
         (player) => player.id === playerId && player.active,
     );
     return {
-        ...getTableView(state),
+        ...tableView,
         myHand: player?.hand ?? [],
         selected: player?.selected ?? null,
     };

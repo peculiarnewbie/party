@@ -1,150 +1,147 @@
-import {
-    decodeGameClientMessageOrNull,
-    encodeJsonMessage,
-} from "~/effect/schema-helpers";
-import { createGameTimer } from "~/game/shared/game-timer";
-import type {
-    GameAdapterRegistration,
-    BroadcastFn,
-    SendToFn,
-} from "~/game/shared/game-adapter-types";
-import {
-    sixNimmtClientMessageSchema,
-    sixNimmtServerMessageSchema,
-} from "./schemas";
-import type { SixNimmtClientMessage, SixNimmtState } from "./schemas";
+import { Schema } from "effect";
+
+import { defineGame } from "~/game/shared/define-game";
+import type { GameAdapterRegistration } from "~/game/shared/game-adapter-types";
 import {
     advance,
     chooseRow,
+    destination,
     finishGame,
     initGame,
     lockCard,
     nextRound,
     removePlayer,
+    rowPenalty,
+    shuffledDeck,
 } from "./engine";
-import { getPlayerView } from "./views";
+import {
+    numberCardSchema,
+    rowIndexSchema,
+    sixNimmtStateSchema,
+} from "./schemas";
+import { getPlayerView, getTableView } from "./views";
 
-export const sixNimmtRegistration: GameAdapterRegistration<SixNimmtClientMessage> =
-    {
-        gameTypes: ["six_nimmt"],
-        create: (_gameType, stateRef, ctx) => {
-            const ref = stateRef as { current: SixNimmtState | null };
-            let host: string | null = null;
-            let armed = false;
-            const sendState = (playerId: string, sendTo: SendToFn) => {
-                if (ref.current)
-                    sendTo(
-                        playerId,
-                        encodeJsonMessage(sixNimmtServerMessageSchema, {
-                            type: "six_nimmt:state",
-                            data: getPlayerView(ref.current, playerId),
-                        }),
-                    );
-            };
-            const sync = (sendTo: SendToFn) =>
-                ref.current?.players.forEach((player) =>
-                    sendState(player.id, sendTo),
-                );
-            const timer = createGameTimer(ctx, 1200, (broadcast, sendTo) => {
-                armed = false;
-                if (!ref.current) return;
-                ref.current = advance(ref.current);
-                ctx?.persistGameSnapshot();
-                sync(sendTo);
-                schedule(broadcast, sendTo);
-            });
-            const schedule = (broadcast: BroadcastFn, sendTo: SendToFn) => {
-                if (
-                    ref.current?.stage.type === "resolving" &&
-                    !armed &&
-                    timer.schedule
-                ) {
-                    armed = true;
-                    timer.schedule(broadcast, sendTo);
+const RESOLVE_STEP_DELAY_MS = 1200;
+
+export const sixNimmtModule = defineGame({
+    gameTypes: ["six_nimmt"],
+    prefix: "six_nimmt",
+    stateSchema: sixNimmtStateSchema,
+    actions: {
+        lock: Schema.Struct({
+            round: Schema.Int,
+            turn: Schema.Int,
+            card: numberCardSchema,
+        }),
+        choose_row: Schema.Struct({
+            round: Schema.Int,
+            turn: Schema.Int,
+            row: rowIndexSchema,
+        }),
+        next_round: Schema.Struct({
+            round: Schema.Int,
+        }),
+    },
+    init: (players, ctx) => initGame(players, shuffledDeck(ctx.rng.next)),
+    reduce: (state, action, ctx) => {
+        if (
+            action.data.round !== state.round ||
+            ("turn" in action.data && action.data.turn !== state.turn)
+        ) {
+            return { ok: false, error: "The turn has changed. Choose again." };
+        }
+        if (
+            !state.players.some(
+                (player) => player.id === ctx.playerId && player.active,
+            )
+        ) {
+            return { ok: false, error: "You are not playing this game." };
+        }
+        if (action.type === "next_round" && !ctx.isHost) {
+            return { ok: false, error: "Only the host can deal the next hand." };
+        }
+        const result =
+            action.type === "lock"
+                ? lockCard(state, ctx.playerId, action.data.card)
+                : action.type === "choose_row"
+                  ? chooseRow(state, ctx.playerId, action.data.row)
+                  : nextRound(state, shuffledDeck(ctx.rng.next));
+        if (result.error !== undefined) {
+            return { ok: false, error: result.error };
+        }
+        return { ok: true, state: result.state };
+    },
+    publicView: (state) => getTableView(state),
+    toDisplayGame: (pub) => ({ type: "six_nimmt", view: pub }),
+    playerView: (state, playerId, pub) => getPlayerView(state, playerId, pub),
+    onPlayerLeave: (state, playerId) => removePlayer(state, playerId),
+    onEnd: (state) => finishGame(state),
+    nextTickDelayMs: (state) =>
+        state.stage.type === "resolving" ? RESOLVE_STEP_DELAY_MS : null,
+    onTick: (state) => advance(state),
+    botAction: (view, ctx) => {
+        if (
+            view.stage.type === "selecting" &&
+            view.selected === null &&
+            view.myHand.length > 0
+        ) {
+            let bestCard: number | null = null;
+            let bestGap = Number.POSITIVE_INFINITY;
+            for (const card of view.myHand) {
+                const rowIdx = destination(view.rows, card);
+                if (rowIdx !== null) {
+                    const row = view.rows[rowIdx]!;
+                    if (row.length < 5) {
+                        const gap = card - (row.at(-1) ?? 0);
+                        if (gap < bestGap) {
+                            bestGap = gap;
+                            bestCard = card;
+                        }
+                    }
                 }
-            };
+            }
+            const card =
+                bestCard ??
+                (ctx.rng.next() < 0.7
+                    ? view.myHand[0]!
+                    : ctx.rng.pick(view.myHand));
             return {
-                messagePrefix: "six_nimmt:",
-                decodeMessage: (json) =>
-                    decodeGameClientMessageOrNull(
-                        "six_nimmt",
-                        sixNimmtClientMessageSchema,
-                        json,
-                        {
-                            operation: "game-room.six-nimmt-message.decode",
-                            component: "six-nimmt-transport",
-                        },
-                    ),
-                initGame: (players, hostId, _broadcast, sendTo) => {
-                    host = hostId;
-                    ref.current = initGame(players);
-                    sync(sendTo);
-                },
-                sendStateToPlayer: sendState,
-                setHost: (playerId) => {
-                    host = playerId;
-                },
-                processMessage: (message, broadcast, sendTo) => {
-                    const state = ref.current;
-                    if (!state) return;
-                    const fail = (messageText: string) =>
-                        sendTo(
-                            message.playerId,
-                            encodeJsonMessage(sixNimmtServerMessageSchema, {
-                                type: "six_nimmt:error",
-                                data: { message: messageText },
-                            }),
-                        );
-                    if (
-                        message.data.round !== state.round ||
-                        ("turn" in message.data &&
-                            message.data.turn !== state.turn)
-                    )
-                        return fail("The turn has changed. Choose again.");
-                    if (
-                        !state.players.some(
-                            (player) =>
-                                player.id === message.playerId && player.active,
-                        )
-                    )
-                        return fail("You are not playing this game.");
-                    if (
-                        message.type === "six_nimmt:next_round" &&
-                        message.playerId !== (ctx?.getHostPlayerId() ?? host)
-                    )
-                        return fail("Only the host can deal the next hand.");
-                    const result =
-                        message.type === "six_nimmt:lock"
-                            ? lockCard(
-                                  state,
-                                  message.playerId,
-                                  message.data.card,
-                              )
-                            : message.type === "six_nimmt:choose_row"
-                              ? chooseRow(
-                                    state,
-                                    message.playerId,
-                                    message.data.row,
-                                )
-                              : nextRound(state);
-                    if (result.error !== undefined) return fail(result.error);
-                    ref.current = result.state;
-                    sync(sendTo);
-                    schedule(broadcast, sendTo);
-                },
-                removePlayer: (playerId, broadcast, sendTo) => {
-                    if (ref.current)
-                        ref.current = removePlayer(ref.current, playerId);
-                    sync(sendTo);
-                    schedule(broadcast, sendTo);
-                },
-                resumeGame: schedule,
-                endGame: (_broadcast, sendTo) => {
-                    timer.clear();
-                    armed = false;
-                    if (ref.current) ref.current = finishGame(ref.current);
-                    sync(sendTo);
-                },
+                type: "lock",
+                data: { round: view.round, turn: view.turn, card },
             };
-        },
-    };
+        }
+
+        if (
+            view.stage.type === "choosing" &&
+            view.stage.playerId === ctx.playerId
+        ) {
+            let bestRow = 0;
+            let bestPenalty = Number.POSITIVE_INFINITY;
+            for (let i = 0; i < view.rows.length; i++) {
+                const penalty = rowPenalty(view.rows[i]!);
+                if (penalty < bestPenalty) {
+                    bestPenalty = penalty;
+                    bestRow = i;
+                }
+            }
+            return {
+                type: "choose_row",
+                data: { round: view.round, turn: view.turn, row: bestRow },
+            };
+        }
+
+        if (view.stage.type === "round_over" && ctx.isHost) {
+            return {
+                type: "next_round",
+                data: { round: view.round },
+            };
+        }
+
+        return null;
+    },
+});
+
+export const sixNimmtRegistration: GameAdapterRegistration = {
+    gameTypes: ["six_nimmt"],
+    create: sixNimmtModule.createAdapter,
+};

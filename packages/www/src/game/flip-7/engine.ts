@@ -1,3 +1,4 @@
+import type { Rng } from "~/game/shared/rng";
 import type {
     Flip7Action,
     Flip7ActionCardType,
@@ -15,9 +16,27 @@ import type {
 
 const TARGET_SCORE = 200;
 
-function shuffleCards<T>(cards: T[], mode: Flip7ShuffleMode): T[] {
+let activeRng: Rng | null = null;
+
+function withRng<T>(rng: Rng | undefined, fn: () => T): T {
+    if (!rng) return fn();
+    const previous = activeRng;
+    activeRng = rng;
+    try {
+        return fn();
+    } finally {
+        activeRng = previous;
+    }
+}
+
+function shuffleCards<T>(cards: T[], mode: Flip7ShuffleMode, rng?: Rng): T[] {
     if (mode === "none") {
         return [...cards];
+    }
+
+    const effectiveRng = rng ?? activeRng;
+    if (effectiveRng) {
+        return effectiveRng.shuffle(cards);
     }
 
     const result = [...cards];
@@ -687,44 +706,58 @@ export function initGame(
         targetScore?: number;
         deck?: Flip7Card[];
         shuffleMode?: Flip7ShuffleMode;
+        rng?: Rng;
     },
 ): Flip7State {
-    const shuffleMode = opts?.shuffleMode ?? "random";
-    const deckCount = Math.max(1, Math.ceil(players.length / 18));
+    return withRng(opts?.rng, () => {
+        const shuffleMode = opts?.shuffleMode ?? "random";
+        const deckCount = Math.max(1, Math.ceil(players.length / 18));
 
-    const state: Flip7State = {
-        hostId,
-        players: players.map((player) => ({
-            id: player.id,
-            name: player.name,
-            totalScore: 0,
-            status: "active",
-            cards: [],
-        })),
-        phase: "initial_deal",
-        roundNumber: 0,
-        targetScore: opts?.targetScore ?? TARGET_SCORE,
-        dealerIndex: 0,
-        currentPlayerIndex: null,
-        deck: [...(opts?.deck ?? shuffleCards(createDeck(deckCount), shuffleMode))],
-        discardPile: [],
-        initialDealOrder: [],
-        initialDealCursor: 0,
-        pendingChoice: null,
-        forcedDraw: null,
-        turnActionPlayerId: null,
-        lastResult: null,
-        lastRoundResult: null,
-        winners: null,
-        endedByHost: false,
-        shuffleMode,
-    };
+        const state: Flip7State = {
+            hostId,
+            players: players.map((player) => ({
+                id: player.id,
+                name: player.name,
+                totalScore: 0,
+                status: "active",
+                cards: [],
+            })),
+            phase: "initial_deal",
+            roundNumber: 0,
+            targetScore: opts?.targetScore ?? TARGET_SCORE,
+            dealerIndex: 0,
+            currentPlayerIndex: null,
+            deck: [
+                ...(opts?.deck ??
+                    shuffleCards(createDeck(deckCount), shuffleMode, opts?.rng)),
+            ],
+            discardPile: [],
+            initialDealOrder: [],
+            initialDealCursor: 0,
+            pendingChoice: null,
+            forcedDraw: null,
+            turnActionPlayerId: null,
+            lastResult: null,
+            lastRoundResult: null,
+            winners: null,
+            endedByHost: false,
+            shuffleMode,
+        };
 
-    startRound(state, { advanceDealer: false, resultType: "round_started" });
-    return state;
+        startRound(state, { advanceDealer: false, resultType: "round_started" });
+        return state;
+    });
 }
 
 export function processAction(
+    state: Flip7State,
+    action: Flip7Action,
+    rng?: Rng,
+): Flip7Result {
+    return withRng(rng, () => processActionInternal(state, action));
+}
+
+function processActionInternal(
     state: Flip7State,
     action: Flip7Action,
 ): Flip7Result {
@@ -908,6 +941,14 @@ export function endGameByHost(state: Flip7State): Flip7Result {
 }
 
 export function removePlayer(
+    state: Flip7State,
+    playerId: string,
+    rng?: Rng,
+): Flip7Result | null {
+    return withRng(rng, () => removePlayerInternal(state, playerId));
+}
+
+function removePlayerInternal(
     state: Flip7State,
     playerId: string,
 ): Flip7Result | null {

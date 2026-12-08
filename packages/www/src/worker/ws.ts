@@ -40,10 +40,7 @@ import {
     verifyPlayerCapability,
 } from "~/worker/player-capability";
 
-import {
-    displayMessageSchema,
-    type DisplayState,
-} from "~/room/display-protocol";
+import type { DisplayState } from "~/room/display-protocol";
 
 const HIBERNATION_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 const MAX_WEBSOCKET_MESSAGE_BYTES = 64 * 1024;
@@ -109,6 +106,7 @@ export class GameRoom extends DurableObject {
     activeTurn: TurnState | null;
     cachedAlarmTime: number | null | undefined;
     gameTimer: DurableGameTimer | null;
+    botTimer: DurableGameTimer | null;
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
@@ -124,6 +122,7 @@ export class GameRoom extends DurableObject {
         this.activeTurn = null;
         this.cachedAlarmTime = undefined;
         this.gameTimer = null;
+        this.botTimer = null;
         if (
             typeof WebSocketRequestResponsePair !== "undefined" &&
             typeof this.ctx.setWebSocketAutoResponse === "function"
@@ -395,6 +394,78 @@ export class GameRoom extends DurableObject {
         });
     }
 
+    private clearDurableBotTimer() {
+        if (
+            this.botTimer?.timeoutId !== null &&
+            this.botTimer?.timeoutId !== undefined
+        ) {
+            clearTimeout(this.botTimer.timeoutId);
+        }
+        const hadTimer = this.botTimer !== null;
+        this.botTimer = null;
+        if (hadTimer && this.activeTurn) {
+            this.activeTurn.alarmDirty = true;
+        }
+    }
+
+    private scheduleDurableBotTimer(
+        delayMs: number,
+        onElapsed: (
+            broadcast: (msg: string) => void,
+            sendTo: (playerId: string, msg: string) => void,
+        ) => void,
+    ): () => void {
+        this.clearDurableBotTimer();
+        const entry: DurableGameTimer = {
+            deadline: Date.now() + delayMs,
+            onElapsed,
+            timeoutId: null,
+        };
+        entry.timeoutId = setTimeout(() => {
+            if (this.botTimer !== entry) return;
+            const work = this.enqueue(() => this.runDueBotTimer(entry));
+            this.ctx.waitUntil?.(work);
+        }, delayMs);
+        this.botTimer = entry;
+        const cancel = () => {
+            if (this.botTimer === entry) {
+                this.clearDurableBotTimer();
+            }
+        };
+        if (this.activeTurn) {
+            this.activeTurn.alarmDirty = true;
+        } else {
+            void this.reconcileAlarm();
+        }
+        return cancel;
+    }
+
+    private async runDueBotTimer(expectedEntry?: DurableGameTimer) {
+        await this.runTurn((turn) => {
+            const entry = this.botTimer;
+            if (!entry) return;
+            if (expectedEntry && entry !== expectedEntry) return;
+            if (this.state.phase !== "playing") {
+                this.clearDurableBotTimer();
+                turn.alarmDirty = true;
+                return;
+            }
+            this.clearDurableBotTimer();
+            turn.alarmDirty = true;
+
+            const { broadcast, sendTo } = this.createSocketOperations();
+            entry.onElapsed(broadcast, sendTo);
+            turn.snapshotDirty = true;
+            turn.displayDirty = true;
+        });
+    }
+
+    isBotPlayer(playerId: string): boolean {
+        return this.state.players.some(
+            (player) => player.id === playerId && player.isBot === true,
+        );
+    }
+
     activeAdapter(adapterCtx?: GameAdapterContext): GameAdapter | null {
         const gameType = this.state.activeGameType;
         if (!gameType) return null;
@@ -415,6 +486,7 @@ export class GameRoom extends DurableObject {
 
     clearCachedAdapter() {
         this.clearDurableGameTimer();
+        this.clearDurableBotTimer();
         this.cachedAdapter = null;
         this.cachedAdapterGameType = null;
     }
@@ -540,12 +612,10 @@ export class GameRoom extends DurableObject {
             activeGameType: this.state.activeGameType,
             players: this.state.players.map(({ id, name }) => ({ id, name })),
         };
-        return JSON.stringify(
-            Schema.encodeSync(displayMessageSchema)({
-                type: "display:state",
-                data,
-            }),
-        );
+        return JSON.stringify({
+            type: "display:state",
+            data,
+        });
     }
 
     broadcastDisplayState() {
@@ -807,6 +877,13 @@ export class GameRoom extends DurableObject {
             },
             scheduleGameTimer: (delayMs, onElapsed) =>
                 this.scheduleDurableGameTimer(delayMs, onElapsed),
+            getBotPlayerIds: () =>
+                this.state.players
+                    .filter((player) => player.isBot === true)
+                    .map((player) => player.id),
+            isPlayerConnected: (playerId) => this.playerSockets.has(playerId),
+            scheduleBotTimer: (delayMs, onElapsed) =>
+                this.scheduleDurableBotTimer(delayMs, onElapsed),
         };
         const getAdapter = () => {
             const adapter = this.activeAdapter(adapterCtx);
@@ -868,6 +945,9 @@ export class GameRoom extends DurableObject {
         if (this.state.phase === "playing" && this.gameTimer) {
             deadlines.push(this.gameTimer.deadline);
         }
+        if (this.state.phase === "playing" && this.botTimer) {
+            deadlines.push(this.botTimer.deadline);
+        }
         for (const session of this.sessions.values()) {
             if (session.lastSeen !== undefined)
                 deadlines.push(session.lastSeen + 90_000);
@@ -898,6 +978,7 @@ export class GameRoom extends DurableObject {
             (participant) =>
                 participant.status !== "left_game" &&
                 participant.status !== "sitting_out" &&
+                !this.isBotPlayer(participant.playerId) &&
                 this.playerSockets.has(participant.playerId),
         );
     }
@@ -906,12 +987,13 @@ export class GameRoom extends DurableObject {
         const hostOffline = this.state.recovery.offline.find(
             (entry) => entry.playerId === this.state.hostId,
         );
-        const hostExists = this.state.players.some(
+        const hostPlayer = this.state.players.find(
             (player) => player.id === this.state.hostId,
         );
+        const hostExists = Boolean(hostPlayer && !hostPlayer.isBot);
         if (hostExists && hostOffline?.status !== "expired") return false;
-        const connected = this.state.players.filter((player) =>
-            this.playerSockets.has(player.id),
+        const connected = this.state.players.filter(
+            (player) => !player.isBot && this.playerSockets.has(player.id),
         );
         const next =
             connected.find(
@@ -1051,7 +1133,16 @@ export class GameRoom extends DurableObject {
                         turn.snapshotDirty = true;
                         turn.displayDirty = true;
                         turn.alarmDirty = true;
-                    } else if (!this.gameTimer) {
+                    }
+                    if (this.botTimer && this.botTimer.deadline <= now) {
+                        const entry = this.botTimer;
+                        this.clearDurableBotTimer();
+                        entry.onElapsed(broadcast, sendTo);
+                        turn.snapshotDirty = true;
+                        turn.displayDirty = true;
+                        turn.alarmDirty = true;
+                    }
+                    if (!this.gameTimer && !this.botTimer) {
                         getAdapter();
                     }
                 }
@@ -1689,10 +1780,12 @@ export class GameRoom extends DurableObject {
                                     createGameSession: () => ({
                                         gameSessionId: crypto.randomUUID(),
                                         participants: this.state.players
-                                            .filter((player) =>
-                                                this.playerSockets.has(
-                                                    player.id,
-                                                ),
+                                            .filter(
+                                                (player) =>
+                                                    player.isBot === true ||
+                                                    this.playerSockets.has(
+                                                        player.id,
+                                                    ),
                                             )
                                             .map((player) => ({
                                                 playerId: player.id,
@@ -1763,6 +1856,7 @@ export class GameRoom extends DurableObject {
                                 turn.alarmDirty = true;
                             }
                             this.clearDurableGameTimer();
+                            this.clearDurableBotTimer();
                             this.gameStateHolder.current = null;
                             turn.roomDirty = true;
                             turn.snapshotDirty = true;
@@ -1772,12 +1866,17 @@ export class GameRoom extends DurableObject {
 
                             if (gameAdapter) {
                                 const players = this.state.players
-                                    .filter((player) =>
-                                        this.playerSockets.has(player.id),
+                                    .filter(
+                                        (player) =>
+                                            player.isBot === true ||
+                                            this.playerSockets.has(player.id),
                                     )
                                     .map((player) => ({
                                         id: player.id,
                                         name: player.name,
+                                        ...(player.isBot
+                                            ? { isBot: true }
+                                            : {}),
                                     }));
                                 gameAdapter.initGame(
                                     players,
@@ -1867,7 +1966,11 @@ export class GameRoom extends DurableObject {
                             return;
                         }
 
-                        if (sharedMessage.type === "select_game") {
+                        if (
+                            sharedMessage.type === "select_game" ||
+                            sharedMessage.type === "add_bot" ||
+                            sharedMessage.type === "remove_bot"
+                        ) {
                             if (
                                 this.state.phase === "lobby" &&
                                 this.state.hostId === sharedMessage.playerId
@@ -2001,7 +2104,7 @@ export class GameRoom extends DurableObject {
         const player = this.state.players.find(
             (entry) => entry.id === playerId,
         );
-        if (!player) return false;
+        if (!player || player.isBot) return false;
         let mutated = false;
         const participant = this.getGameParticipant(playerId);
         if (participant?.status === "active") {

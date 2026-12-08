@@ -1,10 +1,11 @@
-import type { Flip7Card, Flip7PendingChoice, Flip7State } from "./types";
+import type { Flip7Card, Flip7State } from "./types";
 import type {
     Flip7CardView,
     Flip7PlayerInfo,
     Flip7PlayerView,
     Flip7TargetChoiceView,
 } from "./schemas";
+import type { Flip7TableView } from "./table-view";
 
 export type {
     Flip7CardView,
@@ -90,7 +91,48 @@ function roundScore(
 export function getPlayerView(
     state: Flip7State,
     playerId: string | null,
+    publicView?: Flip7TableView,
 ): Flip7PlayerView {
+    if (publicView) {
+        const me =
+            publicView.players.find((player) => player.id === playerId) ?? null;
+        const currentPlayerId = publicView.currentPlayerId;
+        const isTargetChooser =
+            publicView.targetChoice?.chooserPlayerId === playerId;
+
+        return {
+            myId: playerId ?? "",
+            hostId: state.hostId,
+            phase: publicView.phase,
+            roundNumber: publicView.roundNumber,
+            targetScore: publicView.targetScore,
+            dealerId: publicView.dealerId,
+            currentPlayerId,
+            deckCount: publicView.deckCount,
+            discardCount: publicView.discardCount,
+            players: publicView.players,
+            targetChoice: publicView.targetChoice,
+            canHit:
+                publicView.phase === "turn" &&
+                currentPlayerId === playerId &&
+                me?.status === "active",
+            canStay:
+                publicView.phase === "turn" &&
+                currentPlayerId === playerId &&
+                me?.status === "active" &&
+                (me?.cards.length ?? 0) > 0,
+            requiresMyTargetChoice:
+                publicView.phase === "awaiting_target" && isTargetChooser,
+            validTargetIds:
+                isTargetChooser && publicView.targetChoice
+                    ? [...publicView.targetChoice.validTargetIds]
+                    : [],
+            lastRoundResult: publicView.lastRoundResult,
+            winners: publicView.winners,
+            endedByHost: publicView.endedByHost,
+        };
+    }
+
     const me = state.players.find((player) => player.id === playerId) ?? null;
     const currentPlayerId =
         state.currentPlayerIndex === null

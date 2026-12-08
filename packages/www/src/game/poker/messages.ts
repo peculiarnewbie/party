@@ -40,6 +40,14 @@ export const pokerServerMessageSchema = Schema.Union([
         data: Schema.mutableKey(pokerActionResultPayloadSchema),
     }),
     Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("poker:error")),
+        data: Schema.mutableKey(
+            Schema.Struct({
+                message: Schema.mutableKey(Schema.String),
+            }),
+        ),
+    }),
+    Schema.Struct({
         type: Schema.mutableKey(Schema.Literal("poker:game_over")),
         data: Schema.mutableKey(pokerGameOverPayloadSchema),
     }),

@@ -29,4 +29,4 @@ export type {
     PlacedArrowView,
 } from "./schemas";
 export { getPlayerView } from "./views";
-export { funFactsServer } from "./server";
+export { funFactsModule } from "./adapter";

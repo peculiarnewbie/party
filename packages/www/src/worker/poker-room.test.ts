@@ -369,16 +369,8 @@ describe("GameRoom poker sequences", () => {
                     state.myHoleCards.length === 2,
                 { since: startCursorCara },
             );
-            const startupEvent = await alice.waitForMessage(
-                (
-                    message,
-                ): message is MessageEnvelope & {
-                    type: "poker:event";
-                    data: PokerEventPayload;
-                } =>
-                    isPokerEventMessage(message) &&
-                    message.data.type === "hand_started",
-                { since: startCursorAlice },
+            const startupEvent = aliceState.data.eventLog.find(
+                (event) => event.type === "hand_started",
             );
 
             expect(roomState.data.gameParticipants).toEqual([
@@ -413,7 +405,7 @@ describe("GameRoom poker sequences", () => {
                             player.visibleHoleCards.length === 0,
                     ),
             ).toBe(true);
-            expect(startupEvent.data.message).toContain("Hand 1 started");
+            expect(startupEvent?.message).toContain("Hand 1 started");
 
             const persisted = await withRoom(roomId, async (_, instance) => {
                 return {

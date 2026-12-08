@@ -27,9 +27,15 @@ export const RoomLobby: Component<{
     onLeave: () => void;
     onStart: () => void;
     onSelectGame: (gameType: GameType) => void;
+    onAddBot?: () => void;
+    onRemoveBot?: (botId: string) => void;
 }> = (props) => {
     const [isEditing, setIsEditing] = createSignal(false);
     let inputRef: HTMLInputElement | undefined;
+
+    const maxPlayersForGame = () =>
+        Math.min(GAME_RULES[props.selectedGameType].maxPlayers ?? 20, 20);
+    const canAddBot = () => props.players.length < maxPlayersForGame();
 
     const startValidation = () => {
         const offline = props.recovery?.offline ?? [];
@@ -38,10 +44,22 @@ export const RoomLobby: Component<{
                 canStart: false,
                 reason: "Waiting for disconnected players. Extend their time or continue without them.",
             };
+        const connectedHumans = props.players.filter(
+            (player) =>
+                !player.isBot &&
+                !offline.some((entry) => entry.playerId === player.id),
+        ).length;
+        if (connectedHumans < 1) {
+            return {
+                canStart: false,
+                reason: "Need at least 1 human player to start",
+            };
+        }
         return getGameStartValidation(
             props.selectedGameType,
             props.players.filter(
                 (player) =>
+                    player.isBot === true ||
                     !offline.some((entry) => entry.playerId === player.id),
             ).length,
         );
@@ -227,14 +245,27 @@ export const RoomLobby: Component<{
 
                 {/* Players */}
                 <div class="mb-8">
-                    <div class="flex items-baseline gap-3 mb-3">
-                        <span class="font-bebas text-[.7rem] tracking-[.28em] text-[#9a9080]">
-                            PLAYERS ({props.players.length})
-                        </span>
-                        <Show when={props.isHost}>
-                            <span class="font-bebas text-[.7rem] tracking-[.18em] text-[#c0261a]">
-                                YOU ARE HOST
+                    <div class="flex items-center justify-between gap-3 mb-3">
+                        <div class="flex items-baseline gap-3">
+                            <span class="font-bebas text-[.7rem] tracking-[.28em] text-[#9a9080]">
+                                PLAYERS ({props.players.length})
                             </span>
+                            <Show when={props.isHost}>
+                                <span class="font-bebas text-[.7rem] tracking-[.18em] text-[#c0261a]">
+                                    YOU ARE HOST
+                                </span>
+                            </Show>
+                        </div>
+                        <Show when={props.isHost && props.onAddBot}>
+                            <button
+                                type="button"
+                                data-testid="room-add-bot-button"
+                                disabled={!canAddBot()}
+                                onClick={() => props.onAddBot?.()}
+                                class="font-bebas text-[.85rem] tracking-[.14em] bg-[#c9c0b0] text-[#1a1a1a] border-2 border-[#1a1a1a] px-3 py-1 cursor-pointer shadow-[2px_2px_0_#1a1a1a] transition-all duration-[120ms] disabled:opacity-40 disabled:cursor-default disabled:shadow-none enabled:hover:-translate-x-0.5 enabled:hover:-translate-y-0.5 enabled:hover:shadow-[4px_4px_0_#1a1a1a]"
+                            >
+                                + ADD BOT
+                            </button>
                         </Show>
                     </div>
                     <div>
@@ -253,6 +284,29 @@ export const RoomLobby: Component<{
                                     <span class="font-karla text-[#1a1a1a] flex-1">
                                         {p.name}
                                     </span>
+                                    <Show when={p.isBot}>
+                                        <span class="font-bebas text-[.68rem] tracking-[.16em] px-1.5 py-0.5 border border-[#1a1a1a] bg-[#ddd5c4] text-[#5a5040]">
+                                            BOT
+                                        </span>
+                                    </Show>
+                                    <Show
+                                        when={
+                                            p.isBot &&
+                                            props.isHost &&
+                                            props.onRemoveBot
+                                        }
+                                    >
+                                        <button
+                                            type="button"
+                                            data-testid={`room-remove-bot-${p.id}`}
+                                            onClick={() =>
+                                                props.onRemoveBot?.(p.id)
+                                            }
+                                            class="font-bebas text-[.72rem] tracking-[.14em] text-[#c0261a] border border-[#c0261a] px-2 py-0.5 cursor-pointer transition-colors duration-[120ms] hover:bg-[#c0261a] hover:text-[#ddd5c4]"
+                                        >
+                                            REMOVE
+                                        </button>
+                                    </Show>
                                     <Show when={p.id === props.playerId}>
                                         <span class="font-bebas text-[.7rem] tracking-[.15em] text-[#9a9080]">
                                             YOU

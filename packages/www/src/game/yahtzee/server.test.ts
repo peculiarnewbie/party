@@ -1,12 +1,12 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { yahtzeeModule } from "./adapter";
 import {
     decodeYahtzeeClientMessage,
     decodeYahtzeeServerMessage,
     encodeYahtzeeServerMessage,
 } from "./messages";
 import type { YahtzeeClientMessage } from "./messages";
-import { yahtzeeServer } from "./server";
 import { makeState, makeView } from "./test-helpers";
 
 const PLAYERS = [
@@ -22,19 +22,34 @@ function createHarness(mode: "standard" | "lying" = "standard") {
         p2: [],
     };
 
-    const instance = yahtzeeServer(stateRef, { mode });
+    const gameType = mode === "lying" ? "lying_yahtzee" : "yahtzee";
+    const adapter = yahtzeeModule.createAdapter(gameType, stateRef);
+    const broadcast = (message: string) => {
+        broadcastLog.push(JSON.parse(message));
+    };
+    const sendTo = (playerId: string, message: string) => {
+        sendLogByPlayer[playerId] ??= [];
+        sendLogByPlayer[playerId].push(JSON.parse(message));
+    };
 
     return {
         stateRef,
         broadcastLog,
         sendLogByPlayer,
-        instance,
-        broadcast: (message: string) => {
-            broadcastLog.push(JSON.parse(message));
+        adapter,
+        broadcast,
+        sendTo,
+        initGame(players = PLAYERS) {
+            adapter.initGame(players, players[0]?.id ?? null, broadcast, sendTo);
         },
-        sendTo: (playerId: string, message: string) => {
-            sendLogByPlayer[playerId] ??= [];
-            sendLogByPlayer[playerId].push(JSON.parse(message));
+        async processMessage(message: YahtzeeClientMessage) {
+            const decoded = await Effect.runPromise(
+                adapter.decodeMessage(
+                    message as unknown as Record<string, unknown>,
+                ),
+            );
+            expect(decoded).not.toBeNull();
+            adapter.processMessage(decoded!, broadcast, sendTo);
         },
     };
 }
@@ -43,7 +58,7 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-describe("yahtzeeServer", () => {
+describe("yahtzeeModule adapter", () => {
     it("decodes valid client messages for each discriminant", async () => {
         const messages: YahtzeeClientMessage[] = [
             {
@@ -145,7 +160,7 @@ describe("yahtzeeServer", () => {
     it("sends personalized initial state to every player", () => {
         const harness = createHarness();
 
-        harness.instance.initGame(PLAYERS, harness.broadcast, harness.sendTo);
+        harness.initGame();
 
         expect(harness.broadcastLog).toEqual([]);
         expect(harness.sendLogByPlayer.p1).toHaveLength(1);
@@ -160,30 +175,26 @@ describe("yahtzeeServer", () => {
         });
     });
 
-    it("broadcasts a roll action and refreshes all player views", () => {
-        const harness = createHarness();
+    it("broadcasts a roll action and refreshes all player views", async () => {
         vi.spyOn(Math, "random")
             .mockReturnValueOnce(0)
             .mockReturnValueOnce(1 / 6)
             .mockReturnValueOnce(2 / 6)
             .mockReturnValueOnce(3 / 6)
             .mockReturnValueOnce(4 / 6);
+        const harness = createHarness();
 
-        harness.instance.initGame(PLAYERS, harness.broadcast, harness.sendTo);
+        harness.initGame();
         harness.broadcastLog.length = 0;
         harness.sendLogByPlayer.p1.length = 0;
         harness.sendLogByPlayer.p2.length = 0;
 
-        harness.instance.processMessage(
-            {
-                type: "yahtzee:roll",
-                playerId: "p1",
-                playerName: "Alice",
-                data: {},
-            },
-            harness.broadcast,
-            harness.sendTo,
-        );
+        await harness.processMessage({
+            type: "yahtzee:roll",
+            playerId: "p1",
+            playerName: "Alice",
+            data: {},
+        });
 
         expect(harness.broadcastLog).toEqual([
             {
@@ -214,43 +225,35 @@ describe("yahtzeeServer", () => {
         });
     });
 
-    it("handles claim submission and challenge resolution in lying mode", () => {
-        const harness = createHarness("lying");
+    it("handles claim submission and challenge resolution in lying mode", async () => {
         vi.spyOn(Math, "random")
             .mockReturnValueOnce(1 / 6)
             .mockReturnValueOnce(1 / 6)
             .mockReturnValueOnce(1 / 6)
             .mockReturnValueOnce(4 / 6)
             .mockReturnValueOnce(4 / 6);
+        const harness = createHarness("lying");
 
-        harness.instance.initGame(PLAYERS, harness.broadcast, harness.sendTo);
+        harness.initGame();
         harness.broadcastLog.length = 0;
         harness.sendLogByPlayer.p1.length = 0;
         harness.sendLogByPlayer.p2.length = 0;
 
-        harness.instance.processMessage(
-            {
-                type: "yahtzee:roll",
-                playerId: "p1",
-                playerName: "Alice",
-                data: {},
+        await harness.processMessage({
+            type: "yahtzee:roll",
+            playerId: "p1",
+            playerName: "Alice",
+            data: {},
+        });
+        await harness.processMessage({
+            type: "yahtzee:claim",
+            playerId: "p1",
+            playerName: "Alice",
+            data: {
+                category: "full_house",
+                claimedDice: [2, 2, 5, 5, 5],
             },
-            harness.broadcast,
-            harness.sendTo,
-        );
-        harness.instance.processMessage(
-            {
-                type: "yahtzee:claim",
-                playerId: "p1",
-                playerName: "Alice",
-                data: {
-                    category: "full_house",
-                    claimedDice: [2, 2, 5, 5, 5],
-                },
-            },
-            harness.broadcast,
-            harness.sendTo,
-        );
+        });
 
         expect(harness.broadcastLog[1]).toEqual({
             type: "yahtzee:action",
@@ -280,16 +283,12 @@ describe("yahtzeeServer", () => {
         harness.sendLogByPlayer.p1.length = 0;
         harness.sendLogByPlayer.p2.length = 0;
 
-        harness.instance.processMessage(
-            {
-                type: "yahtzee:challenge_claim",
-                playerId: "p2",
-                playerName: "Bob",
-                data: {},
-            },
-            harness.broadcast,
-            harness.sendTo,
-        );
+        await harness.processMessage({
+            type: "yahtzee:challenge_claim",
+            playerId: "p2",
+            playerName: "Bob",
+            data: {},
+        });
 
         expect(harness.broadcastLog[0]).toMatchObject({
             type: "yahtzee:action",
@@ -315,24 +314,20 @@ describe("yahtzeeServer", () => {
         });
     });
 
-    it("returns errors only to the acting player for invalid messages", () => {
+    it("returns errors only to the acting player for invalid messages", async () => {
         const harness = createHarness();
 
-        harness.instance.initGame(PLAYERS, harness.broadcast, harness.sendTo);
+        harness.initGame();
         harness.broadcastLog.length = 0;
         harness.sendLogByPlayer.p1.length = 0;
         harness.sendLogByPlayer.p2.length = 0;
 
-        harness.instance.processMessage(
-            {
-                type: "yahtzee:score",
-                playerId: "p1",
-                playerName: "Alice",
-                data: { category: "chance" },
-            },
-            harness.broadcast,
-            harness.sendTo,
-        );
+        await harness.processMessage({
+            type: "yahtzee:score",
+            playerId: "p1",
+            playerName: "Alice",
+            data: { category: "chance" },
+        });
 
         expect(harness.broadcastLog).toEqual([]);
         expect(harness.sendLogByPlayer.p1).toEqual([
@@ -346,14 +341,14 @@ describe("yahtzeeServer", () => {
 
     it("emits final state and game over when the host ends the game", () => {
         const harness = createHarness();
-        harness.instance.initGame(PLAYERS, harness.broadcast, harness.sendTo);
+        harness.initGame();
         harness.stateRef.current!.players[0].scorecard.chance = 24;
         harness.stateRef.current!.players[1].scorecard.chance = 10;
         harness.broadcastLog.length = 0;
         harness.sendLogByPlayer.p1.length = 0;
         harness.sendLogByPlayer.p2.length = 0;
 
-        harness.instance.endGame(harness.broadcast, harness.sendTo);
+        harness.adapter.endGame(harness.broadcast, harness.sendTo);
 
         expect(harness.sendLogByPlayer.p1[0]).toMatchObject({
             type: "yahtzee:state",
@@ -377,12 +372,12 @@ describe("yahtzeeServer", () => {
 
     it("emits game over when removing a player leaves a single winner", () => {
         const harness = createHarness();
-        harness.instance.initGame(PLAYERS, harness.broadcast, harness.sendTo);
+        harness.initGame();
         harness.broadcastLog.length = 0;
         harness.sendLogByPlayer.p1.length = 0;
         harness.sendLogByPlayer.p2.length = 0;
 
-        harness.instance.removePlayer("p2", harness.broadcast, harness.sendTo);
+        harness.adapter.removePlayer("p2", harness.broadcast, harness.sendTo);
 
         expect(harness.sendLogByPlayer.p1[0]).toMatchObject({
             type: "yahtzee:state",
@@ -395,5 +390,20 @@ describe("yahtzeeServer", () => {
                 finalScores: [{ playerId: "p1", playerName: "Alice", total: 0 }],
             },
         });
+    });
+
+    it("projects public display game for standard yahtzee and null for lying yahtzee", () => {
+        const standardState = makeState({ mode: "standard" });
+        const lyingState = makeState({ mode: "lying" });
+
+        expect(
+            yahtzeeModule.getDisplayGame?.(standardState, "yahtzee"),
+        ).toMatchObject({
+            type: "yahtzee",
+            view: { phase: standardState.phase, round: standardState.round },
+        });
+        expect(
+            yahtzeeModule.getDisplayGame?.(lyingState, "lying_yahtzee"),
+        ).toBeNull();
     });
 });

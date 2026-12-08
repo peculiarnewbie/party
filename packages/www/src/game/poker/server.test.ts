@@ -8,7 +8,7 @@ import {
 } from "./messages";
 import type { PokerClientMessage } from "./messages";
 import { pokerEventSchema } from "./schemas";
-import { pokerServer } from "./server";
+import { pokerModule } from "./adapter";
 import type { PokerState } from "./types";
 import { makeView } from "./test-helpers";
 
@@ -17,7 +17,7 @@ const PLAYERS = [
     { id: "p2", name: "Bob" },
 ];
 
-function createHarness(visibilityMode: "standard" | "backwards" = "standard") {
+function createHarness(gameType: "poker" | "backwards_poker" = "poker") {
     const stateRef = { current: null as PokerState | null };
     const broadcastLog: unknown[] = [];
     const sendLogByPlayer: Record<string, unknown[]> = {
@@ -25,7 +25,7 @@ function createHarness(visibilityMode: "standard" | "backwards" = "standard") {
         p2: [],
     };
 
-    const instance = pokerServer(stateRef, { visibilityMode });
+    const instance = pokerModule.createAdapter(gameType, stateRef);
 
     return {
         stateRef,
@@ -156,12 +156,13 @@ describe("pokerServer", () => {
     it("sends personalized initial state to every player", () => {
         const harness = createHarness();
 
-        harness.instance.initGame(PLAYERS, harness.broadcast, harness.sendTo);
+        harness.instance.initGame(
+            PLAYERS,
+            "p1",
+            harness.broadcast,
+            harness.sendTo,
+        );
 
-        expect(harness.broadcastLog).toHaveLength(1);
-        expect(harness.broadcastLog[0]).toMatchObject({
-            type: "poker:event",
-        });
         expect(harness.sendLogByPlayer.p1[0]).toMatchObject({
             type: "poker:state",
             data: { myStatus: "active", isSpectator: false },
@@ -175,21 +176,30 @@ describe("pokerServer", () => {
         });
     });
 
-    it("returns action errors only to the acting player", () => {
+    it("returns action errors only to the acting player", async () => {
         const harness = createHarness();
 
-        harness.instance.initGame(PLAYERS, harness.broadcast, harness.sendTo);
+        harness.instance.initGame(
+            PLAYERS,
+            "p1",
+            harness.broadcast,
+            harness.sendTo,
+        );
         harness.broadcastLog.length = 0;
         harness.sendLogByPlayer.p1.length = 0;
         harness.sendLogByPlayer.p2.length = 0;
 
-        harness.instance.processMessage(
-            {
+        const decoded = await Effect.runPromise(
+            harness.instance.decodeMessage({
                 type: "poker:act",
                 playerId: "p2",
                 playerName: "Bob",
                 data: { type: "check" },
-            },
+            }),
+        );
+        expect(decoded).not.toBeNull();
+        harness.instance.processMessage(
+            decoded!,
             harness.broadcast,
             harness.sendTo,
         );
@@ -198,8 +208,8 @@ describe("pokerServer", () => {
         expect(harness.sendLogByPlayer.p1).toEqual([]);
         expect(harness.sendLogByPlayer.p2).toEqual([
             {
-                type: "poker:action_result",
-                data: { error: "It is not your turn" },
+                type: "poker:error",
+                data: { message: "It is not your turn" },
             },
         ]);
     });

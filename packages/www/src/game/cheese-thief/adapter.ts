@@ -1,32 +1,162 @@
-import type { CheeseThiefState } from "./types";
-import { cheeseThiefClientMessageSchema, type CheeseThiefClientMessage } from "./messages";
-import { cheeseThiefServer } from "./server";
-import { decodeGameClientMessageOrNull } from "~/effect/schema-helpers";
-import type { GameAdapterRegistration } from "~/game/shared/game-adapter-types";
+import { Schema } from "effect";
 
-export const cheeseThiefRegistration: GameAdapterRegistration<CheeseThiefClientMessage> = {
+import { defineGame } from "~/game/shared/define-game";
+import { emptyDataSchema } from "~/game/shared/wire-schemas";
+import {
+    endGameByHost,
+    initGame,
+    processAction,
+    removePlayer as removeCheeseThiefPlayer,
+} from "./engine";
+import { cheeseThiefStateSchema } from "./schemas";
+import { getCheeseThiefTableView } from "./table-view";
+import { getPlayerViewFromTable } from "./views";
+
+const BOT_SIMULATION_ROUNDS = 3;
+
+export const cheeseThiefModule = defineGame({
     gameTypes: ["cheese_thief"],
-    create: (_gameType, stateRef, _adapterCtx) => {
-        const ref = stateRef as { current: CheeseThiefState | null };
-        return {
-            messagePrefix: "cheese_thief:",
-            decodeMessage: (json) =>
-                decodeGameClientMessageOrNull("cheese_thief", cheeseThiefClientMessageSchema, json, {
-                    operation: "game-room.cheese-thief-message.decode",
-                    component: "cheese-thief-transport",
-                }),
-            processMessage: (msg, broadcast, sendTo) =>
-                cheeseThiefServer(ref).processMessage(msg, broadcast, sendTo),
-            sendStateToPlayer: (playerId, sendTo) =>
-                cheeseThiefServer(ref).sendStateToPlayer(playerId, sendTo),
-            initGame: (players, hostId, broadcast, sendTo) => {
-                if (hostId === null) throw new Error("Cannot init cheese_thief: hostId is null");
-                cheeseThiefServer(ref).initGame(players, hostId, broadcast, sendTo);
+    prefix: "cheese_thief",
+    stateSchema: cheeseThiefStateSchema,
+    actions: {
+        start_day: emptyDataSchema,
+        start_voting: emptyDataSchema,
+        cast_vote: Schema.Struct({
+            targetId: Schema.mutableKey(Schema.String),
+        }),
+        reveal_votes: emptyDataSchema,
+        next_round: emptyDataSchema,
+    },
+    init(players, ctx) {
+        if (ctx.hostId === null) {
+            throw new Error("Cannot init cheese_thief: hostId is null");
+        }
+        return initGame(
+            players.map((player) => ({ id: player.id, name: player.name })),
+            ctx.hostId,
+            {
+                shuffle: (items) => ctx.rng.shuffle(items),
+                rollDie: () => ctx.rng.int(1, 6),
             },
-            removePlayer: (playerId, broadcast, sendTo) =>
-                cheeseThiefServer(ref).removePlayer(playerId, broadcast, sendTo),
-            endGame: (broadcast, sendTo) =>
-                cheeseThiefServer(ref).endGame(broadcast, sendTo),
+        );
+    },
+    reduce(state, action, ctx) {
+        if (ctx.isHost && state.hostId !== ctx.playerId) {
+            state.hostId = ctx.playerId;
+        }
+
+        const engineAction =
+            action.type === "start_day"
+                ? {
+                      type: "start_day" as const,
+                      hostId: ctx.playerId,
+                  }
+                : action.type === "start_voting"
+                  ? {
+                        type: "start_voting" as const,
+                        hostId: ctx.playerId,
+                    }
+                  : action.type === "cast_vote"
+                    ? {
+                          type: "cast_vote" as const,
+                          playerId: ctx.playerId,
+                          targetId: action.data.targetId,
+                      }
+                    : action.type === "reveal_votes"
+                      ? {
+                            type: "reveal_votes" as const,
+                            hostId: ctx.playerId,
+                        }
+                      : {
+                            type: "next_round" as const,
+                            hostId: ctx.playerId,
+                        };
+
+        const result = processAction(state, engineAction, {
+            shuffle: (items) => ctx.rng.shuffle(items),
+            rollDie: () => ctx.rng.int(1, 6),
+        });
+        if (result.type === "error") {
+            return { ok: false, error: result.message };
+        }
+
+        return {
+            ok: true,
+            state,
+            effects: [result],
         };
     },
+    publicView: (state) => getCheeseThiefTableView(state),
+    toDisplayGame: (pub) => ({ type: "cheese_thief", view: pub }),
+    playerView: (state, playerId, pub) =>
+        getPlayerViewFromTable(state, playerId, pub),
+    getPlayerIds(state) {
+        const ids = state.players.map((player) => player.id);
+        return state.hostId && !ids.includes(state.hostId)
+            ? [state.hostId, ...ids]
+            : ids;
+    },
+    onPlayerLeave(state, playerId, ctx) {
+        if (ctx.hostId && state.hostId !== ctx.hostId) {
+            state.hostId = ctx.hostId;
+        }
+        removeCheeseThiefPlayer(state, playerId);
+        return state;
+    },
+    onEnd(state) {
+        endGameByHost(state);
+        return state;
+    },
+    botAction(view, ctx) {
+        if (view.phase === "night") {
+            return ctx.isHost ? { type: "start_day", data: {} } : null;
+        }
+
+        if (view.phase === "day") {
+            return ctx.isHost ? { type: "start_voting", data: {} } : null;
+        }
+
+        if (view.phase === "voting") {
+            if (!view.hasVoted) {
+                const others = view.players.filter(
+                    (player) => player.id !== view.myId,
+                );
+                if (others.length > 0) {
+                    const observedSet = new Set(view.observedPlayerIds);
+                    const preferred = others.filter(
+                        (player) => !observedSet.has(player.id),
+                    );
+                    const pool = preferred.length > 0 ? preferred : others;
+                    return {
+                        type: "cast_vote",
+                        data: { targetId: ctx.rng.pick(pool).id },
+                    };
+                }
+            }
+
+            if (
+                ctx.isHost &&
+                view.votedCount > 0 &&
+                view.votedCount >= view.totalVoters
+            ) {
+                return { type: "reveal_votes", data: {} };
+            }
+
+            return null;
+        }
+
+        if (view.phase === "reveal") {
+            if (ctx.isHost && view.round < BOT_SIMULATION_ROUNDS) {
+                return { type: "next_round", data: {} };
+            }
+            return null;
+        }
+
+        return null;
+    },
+});
+
+export const cheeseThiefRegistration = {
+    gameTypes: cheeseThiefModule.gameTypes,
+    create: cheeseThiefModule.createAdapter,
 };

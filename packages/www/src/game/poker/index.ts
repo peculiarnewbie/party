@@ -52,4 +52,4 @@ export type {
     PokerVisibilityMode,
 } from "./views";
 export { getPlayerView } from "./views";
-export { pokerServer } from "./server";
+export { pokerModule, pokerRegistration } from "./adapter";

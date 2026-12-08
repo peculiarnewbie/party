@@ -46,4 +46,4 @@ export {
     decodeFlip7SideMessage,
     encodeFlip7ServerMessage,
 } from "./schemas";
-export { flip7Server } from "./server";
+export { flip7Module, flip7Registration } from "./adapter";

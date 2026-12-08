@@ -26,4 +26,4 @@ export {
 
 export type { HerdPlayerView, HerdPlayerInfo, AnswerGroupView } from "./schemas";
 export { getPlayerView } from "./views";
-export { herdServer } from "./server";
+export { herdModule } from "./adapter";

@@ -94,15 +94,21 @@ export function canDoubleDown(
     return true;
 }
 
-function drawCard(state: BlackjackState): Card {
+function drawCard(
+    state: BlackjackState,
+    shuffle: <T>(arr: T[]) => T[] = defaultShuffle,
+): Card {
     if (state.shoe.length === 0) {
-        state.shoe = createShoe(state.deckCount);
+        state.shoe = createShoe(state.deckCount, shuffle);
     }
     return state.shoe.pop()!;
 }
 
-function burnCard(state: BlackjackState): void {
-    state.burnPile.push(drawCard(state));
+function burnCard(
+    state: BlackjackState,
+    shuffle: <T>(arr: T[]) => T[] = defaultShuffle,
+): void {
+    state.burnPile.push(drawCard(state, shuffle));
 }
 
 function createHand(
@@ -121,7 +127,10 @@ function createHand(
     };
 }
 
-function advanceToNextHand(state: BlackjackState): void {
+function advanceToNextHand(
+    state: BlackjackState,
+    shuffle: <T>(arr: T[]) => T[] = defaultShuffle,
+): void {
     const player = state.players[state.currentPlayerIndex];
     if (!player) return;
 
@@ -129,23 +138,26 @@ function advanceToNextHand(state: BlackjackState): void {
     if (nextIdx < player.hands.length) {
         player.currentHandIndex = nextIdx;
         if (isHandDone(player.hands[nextIdx])) {
-            advanceToNextHand(state);
+            advanceToNextHand(state, shuffle);
         }
         return;
     }
 
     player.done = true;
-    advanceToNextPlayer(state);
+    advanceToNextPlayer(state, shuffle);
 }
 
-function advanceToNextPlayer(state: BlackjackState): void {
+function advanceToNextPlayer(
+    state: BlackjackState,
+    shuffle: <T>(arr: T[]) => T[] = defaultShuffle,
+): void {
     let next = state.currentPlayerIndex + 1;
     while (next < state.players.length && state.players[next].done) {
         next++;
     }
 
     if (next >= state.players.length) {
-        playDealer(state);
+        playDealer(state, shuffle);
         settleRound(state);
         return;
     }
@@ -153,7 +165,10 @@ function advanceToNextPlayer(state: BlackjackState): void {
     state.currentPlayerIndex = next;
 }
 
-function playDealer(state: BlackjackState): void {
+function playDealer(
+    state: BlackjackState,
+    shuffle: <T>(arr: T[]) => T[] = defaultShuffle,
+): void {
     state.dealerRevealed = true;
     state.phase = "dealer_turn";
 
@@ -167,7 +182,7 @@ function playDealer(state: BlackjackState): void {
         if (value > 21) break;
         if (value > 17) break;
         if (value === 17 && !soft) break;
-        state.dealerHand.push(drawCard(state));
+        state.dealerHand.push(drawCard(state, shuffle));
     }
 }
 
@@ -245,23 +260,29 @@ function settleRound(state: BlackjackState): void {
     state.results = results;
 }
 
-function dealCards(state: BlackjackState): boolean {
-    burnCard(state);
+function dealCards(
+    state: BlackjackState,
+    shuffle: <T>(arr: T[]) => T[] = defaultShuffle,
+): boolean {
+    burnCard(state, shuffle);
 
     for (const player of state.players) {
         if (player.done) continue;
-        const cards = [drawCard(state), drawCard(state)];
+        const cards = [drawCard(state, shuffle), drawCard(state, shuffle)];
         player.hands = [createHand(cards, player.bet)];
         player.currentHandIndex = 0;
     }
 
-    state.dealerHand = [drawCard(state), drawCard(state)];
+    state.dealerHand = [drawCard(state, shuffle), drawCard(state, shuffle)];
     state.dealerRevealed = false;
 
     return state.dealerHand[0].rank === 1;
 }
 
-function startPlayingPhase(state: BlackjackState): void {
+function startPlayingPhase(
+    state: BlackjackState,
+    shuffle: <T>(arr: T[]) => T[] = defaultShuffle,
+): void {
     state.phase = "playing";
 
     for (const player of state.players) {
@@ -280,7 +301,7 @@ function startPlayingPhase(state: BlackjackState): void {
     }
 
     if (state.currentPlayerIndex >= state.players.length) {
-        playDealer(state);
+        playDealer(state, shuffle);
         settleRound(state);
     }
 }
@@ -317,6 +338,7 @@ export function initGame(
 export function processAction(
     state: BlackjackState,
     action: BlackjackAction,
+    shuffle: <T>(arr: T[]) => T[] = defaultShuffle,
 ): BlackjackResult {
     if (action.type === "new_round") {
         if (state.phase !== "settled") {
@@ -324,7 +346,7 @@ export function processAction(
         }
 
         if (state.shoe.length < state.cutCardPosition) {
-            state.shoe = createShoe(state.deckCount);
+            state.shoe = createShoe(state.deckCount, shuffle);
             state.burnPile = [];
         }
 
@@ -372,7 +394,7 @@ export function processAction(
             };
         }
 
-        const insuranceOffered = dealCards(state);
+        const insuranceOffered = dealCards(state, shuffle);
 
         if (insuranceOffered) {
             state.phase = "insurance";
@@ -388,7 +410,7 @@ export function processAction(
             return { type: "settled", results: state.results! };
         }
 
-        startPlayingPhase(state);
+        startPlayingPhase(state, shuffle);
 
         if (state.results) {
             return { type: "settled", results: state.results };
@@ -435,7 +457,7 @@ export function processAction(
             return { type: "insurance_resolved", dealerBlackjack: true };
         }
 
-        startPlayingPhase(state);
+        startPlayingPhase(state, shuffle);
 
         if (state.results) {
             return { type: "settled", results: state.results };
@@ -459,13 +481,13 @@ export function processAction(
             return { type: "error", message: "Hand is done" };
         }
 
-        hand.cards.push(drawCard(state));
+        hand.cards.push(drawCard(state, shuffle));
         const { value } = getHandValue(hand.cards);
         const hi = player.currentHandIndex;
 
         if (value > 21) {
             hand.busted = true;
-            advanceToNextHand(state);
+            advanceToNextHand(state, shuffle);
             return {
                 type: "player_hit",
                 playerId: action.playerId,
@@ -476,7 +498,7 @@ export function processAction(
 
         if (value === 21) {
             hand.stood = true;
-            advanceToNextHand(state);
+            advanceToNextHand(state, shuffle);
             return {
                 type: "player_hit",
                 playerId: action.playerId,
@@ -510,7 +532,7 @@ export function processAction(
 
         hand.stood = true;
         const hi = player.currentHandIndex;
-        advanceToNextHand(state);
+        advanceToNextHand(state, shuffle);
 
         return {
             type: "player_stood",
@@ -542,13 +564,13 @@ export function processAction(
         hand.bet *= 2;
         hand.doubled = true;
 
-        hand.cards.push(drawCard(state));
+        hand.cards.push(drawCard(state, shuffle));
         const { value } = getHandValue(hand.cards);
         hand.busted = value > 21;
         hand.stood = true;
 
         const hi = player.currentHandIndex;
-        advanceToNextHand(state);
+        advanceToNextHand(state, shuffle);
 
         return {
             type: "player_doubled",
@@ -585,7 +607,7 @@ export function processAction(
         const splittingAces = card1.rank === 1;
 
         const hand1: BlackjackHand = {
-            cards: [card1, drawCard(state)],
+            cards: [card1, drawCard(state, shuffle)],
             bet: splitBet,
             doubled: false,
             stood: splittingAces,
@@ -595,7 +617,7 @@ export function processAction(
         };
 
         const hand2: BlackjackHand = {
-            cards: [card2, drawCard(state)],
+            cards: [card2, drawCard(state, shuffle)],
             bet: splitBet,
             doubled: false,
             stood: splittingAces,
@@ -612,7 +634,7 @@ export function processAction(
         player.hands.splice(player.currentHandIndex, 1, hand1, hand2);
 
         if (isHandDone(hand1)) {
-            advanceToNextHand(state);
+            advanceToNextHand(state, shuffle);
         }
 
         return { type: "player_split", playerId: action.playerId };
@@ -624,6 +646,7 @@ export function processAction(
 export function removePlayer(
     state: BlackjackState,
     playerId: string,
+    shuffle: <T>(arr: T[]) => T[] = defaultShuffle,
 ): BlackjackResult | null {
     const playerIndex = state.players.findIndex((player) => player.id === playerId);
     if (playerIndex < 0) return null;
@@ -659,7 +682,7 @@ export function removePlayer(
             return null;
         }
 
-        const insuranceOffered = dealCards(state);
+        const insuranceOffered = dealCards(state, shuffle);
 
         if (insuranceOffered) {
             state.phase = "insurance";
@@ -675,7 +698,7 @@ export function removePlayer(
             return { type: "settled", results: state.results! };
         }
 
-        startPlayingPhase(state);
+        startPlayingPhase(state, shuffle);
 
         if (state.results) {
             return { type: "settled", results: state.results };
@@ -704,7 +727,7 @@ export function removePlayer(
             return { type: "insurance_resolved", dealerBlackjack: true };
         }
 
-        startPlayingPhase(state);
+        startPlayingPhase(state, shuffle);
 
         if (state.results) {
             return { type: "settled", results: state.results };
@@ -722,7 +745,7 @@ export function removePlayer(
         }
 
         if (state.currentPlayerIndex >= state.players.length) {
-            playDealer(state);
+            playDealer(state, shuffle);
             settleRound(state);
             return { type: "settled", results: state.results! };
         }

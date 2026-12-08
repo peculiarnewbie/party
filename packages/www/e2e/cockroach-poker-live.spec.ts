@@ -307,6 +307,7 @@ test("Cockroach Poker Party phones peek privately before passing while the six-p
         ).toHaveCount(0);
         for (const text of frames) {
             const message = JSON.parse(text);
+            if (message.type === "room_pong") continue;
             expect(message.type).toBe("display:state");
             for (const key of [
                 "myHand",

@@ -3,7 +3,7 @@ import { Schema } from "effect";
 export const numberCardSchema = Schema.Int.check(
     Schema.isBetween({ minimum: 1, maximum: 104 }),
 );
-const rowIndexSchema = Schema.Int.check(
+export const rowIndexSchema = Schema.Int.check(
     Schema.isBetween({ minimum: 0, maximum: 3 }),
 );
 const playSchema = Schema.Struct({

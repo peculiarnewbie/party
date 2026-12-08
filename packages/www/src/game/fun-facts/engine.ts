@@ -19,14 +19,15 @@ function shuffle<T>(arr: T[]): T[] {
 export function initGame(
     players: { id: string; name: string }[],
     hostId: string,
-    opts?: { totalRounds?: number },
+    opts?: { totalRounds?: number; shuffle?: <T>(arr: T[]) => T[] },
 ): FunFactsState {
     const funFactsPlayers: FunFactsPlayer[] = players.map((p) => ({
         id: p.id,
         name: p.name,
     }));
 
-    const shuffledQuestions = shuffle([...QUESTION_BANK]);
+    const shuffleFn = opts?.shuffle ?? shuffle;
+    const shuffledQuestions = shuffleFn([...QUESTION_BANK]);
 
     return {
         players: funFactsPlayers,
@@ -50,7 +51,9 @@ export function initGame(
 export function processAction(
     state: FunFactsState,
     action: FunFactsAction,
+    opts?: { shuffle?: <T>(arr: T[]) => T[] },
 ): FunFactsResult {
+    const shuffleFn = opts?.shuffle ?? shuffle;
     if (action.type === "next_question") {
         if (action.hostId !== state.hostId) {
             return { type: "error", message: "Only the host can start questions" };
@@ -64,7 +67,7 @@ export function processAction(
             question = action.customQuestion.trim();
         } else {
             if (state.shuffledQuestions.length === 0) {
-                state.shuffledQuestions = shuffle([...QUESTION_BANK]);
+                state.shuffledQuestions = shuffleFn([...QUESTION_BANK]);
                 state.questionIndex = 0;
             }
             question =
@@ -129,7 +132,7 @@ export function processAction(
             };
         }
 
-        const placingOrder = shuffle(answeredPlayerIds);
+        const placingOrder = shuffleFn(answeredPlayerIds);
         state.placingOrder = placingOrder;
         state.currentPlacerIndex = 0;
         state.placedArrows = [placingOrder[0]];

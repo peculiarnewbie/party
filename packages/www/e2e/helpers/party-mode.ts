@@ -204,10 +204,16 @@ export function definePartyModeTest(
                         window.innerWidth,
                 ),
             ).toBe(true);
-            expect(sent).toEqual([]);
+            expect(
+                sent.filter(
+                    (frame) => JSON.parse(frame).type !== "room_ping",
+                ),
+            ).toEqual([]);
             for (const frame of received) {
+                const parsed = JSON.parse(frame);
+                if (parsed.type === "room_pong") continue;
                 const message = Schema.decodeUnknownSync(displayMessageSchema)(
-                    JSON.parse(frame),
+                    parsed,
                 );
                 const game = message.data.game;
                 if (!game) continue;

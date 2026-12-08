@@ -160,6 +160,7 @@ test("Skull Party phones place, bid, and flip while the six-player display keeps
         await expect.poll(() => publicView()?.attempt?.revealedCount).toBe(2);
         for (const payload of party.frames) {
             const message = JSON.parse(payload);
+            if (message.type === "room_pong") continue;
             expect(message.type).toBe("display:state");
             for (const key of [
                 '"myHand"',

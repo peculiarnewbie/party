@@ -27,11 +27,23 @@ export function createFakeGameConnection<
     const [view, setView] = createSignal<TView | null>(
         () => options.initialView ?? null,
     );
+    const [error, setError] = createSignal<string | null>(null);
+    const clearError = () => setError(null);
     const handlers = new Set<(event: TEvent) => void>();
     const sentMessages: TOutgoing[] = [];
     const afterSend = options.afterSend ?? {};
 
     const emit = (event: TEvent) => {
+        if (
+            event.type.endsWith(":error") &&
+            "data" in event &&
+            typeof event.data === "object" &&
+            event.data !== null &&
+            "message" in event.data &&
+            typeof (event.data as { message: unknown }).message === "string"
+        ) {
+            setError((event.data as { message: string }).message);
+        }
         for (const handler of handlers) {
             handler(event);
         }
@@ -39,7 +51,10 @@ export function createFakeGameConnection<
 
     return {
         view,
+        error,
+        clearError,
         send: (message) => {
+            setError(null);
             sentMessages.push(message);
             options.onSend?.(message);
 
@@ -55,7 +70,10 @@ export function createFakeGameConnection<
             };
         },
         emit,
-        setView: (next) => setView(() => next),
+        setView: (next) => {
+            setError(null);
+            setView(() => next);
+        },
         get sentMessages() {
             return sentMessages;
         },

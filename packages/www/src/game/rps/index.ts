@@ -37,4 +37,4 @@ export {
     rpsPlayerViewSchema,
 } from "./schemas";
 export { rpsServer } from "./server";
-export { rpsRegistration } from "./adapter";
+export { rpsModule, rpsRegistration } from "./adapter";

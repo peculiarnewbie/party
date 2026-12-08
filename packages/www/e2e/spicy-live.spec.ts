@@ -137,7 +137,9 @@ test("Spicy Party phones declare illustrated claims and challenge while six-play
             .poll(() => publicView()?.stackTop?.declaredNumber)
             .toBe(number);
         for (const payload of party.frames) {
-            expect(JSON.parse(payload).type).toBe("display:state");
+            const parsed = JSON.parse(payload);
+            if (parsed.type === "room_pong") continue;
+            expect(parsed.type).toBe("display:state");
             for (const key of [
                 '"myHand"',
                 '"hand"',

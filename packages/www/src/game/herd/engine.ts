@@ -66,7 +66,11 @@ export function buildAnswerGroups(
 export function initGame(
     players: { id: string; name: string }[],
     hostId: string,
-    opts?: { winScore?: number; pinkCowEnabled?: boolean },
+    opts?: {
+        winScore?: number;
+        pinkCowEnabled?: boolean;
+        shuffle?: <T>(arr: T[]) => T[];
+    },
 ): HerdState {
     const herdPlayers: HerdPlayer[] = players
         .filter((p) => p.id !== hostId)
@@ -77,7 +81,8 @@ export function initGame(
             hasPinkCow: false,
         }));
 
-    const shuffledQuestions = shuffle([...QUESTION_BANK]);
+    const shuffleFn = opts?.shuffle ?? shuffle;
+    const shuffledQuestions = shuffleFn([...QUESTION_BANK]);
 
     return {
         players: herdPlayers,
@@ -101,6 +106,7 @@ export function initGame(
 export function processAction(
     state: HerdState,
     action: HerdAction,
+    opts?: { shuffle?: <T>(arr: T[]) => T[] },
 ): HerdResult {
     if (action.type === "toggle_pink_cow") {
         if (action.hostId !== state.hostId) {
@@ -141,7 +147,8 @@ export function processAction(
             question = action.customQuestion.trim();
         } else {
             if (state.shuffledQuestions.length === 0) {
-                state.shuffledQuestions = shuffle([...QUESTION_BANK]);
+                const shuffleFn = opts?.shuffle ?? shuffle;
+                state.shuffledQuestions = shuffleFn([...QUESTION_BANK]);
                 state.questionIndex = 0;
             }
             question =
