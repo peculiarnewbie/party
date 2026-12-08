@@ -554,6 +554,13 @@ export function defineGame<
                     message.expectedVersion !== undefined &&
                     message.expectedVersion !== stateVersion
                 ) {
+                    const pub = computePublicView(state, resolvedGameType);
+                    const currentHostId = getHostId();
+                    const view = spec.playerView(state, message.playerId, pub, {
+                        gameType: resolvedGameType,
+                        isHost: currentHostId === message.playerId,
+                    });
+                    sendTo(message.playerId, encodeStateMessage(view));
                     sendError(message.playerId, STALE_VERSION_ERROR, sendTo);
                     return;
                 }

@@ -1,12 +1,15 @@
 import { describe, it, expect } from "vitest";
+import { Effect } from "effect";
 import {
     initGame,
     processAction,
+    promoteHost,
     removePlayer,
     endGameByHost,
     normalizeAnswer,
     buildAnswerGroups,
 } from "./engine";
+import { herdRegistration } from "./adapter";
 import type { HerdState } from "./types";
 
 function makePlayers(count: number) {
@@ -579,5 +582,158 @@ describe("error handling", () => {
         startRound(state, "Test");
         const result = submitAnswer(state, "unknown", "A");
         expect(result.type).toBe("error");
+    });
+});
+
+describe("promoteHost", () => {
+    it("removes the promoted host from players, answers, and pink cow", () => {
+        const state = initGame(makePlayers(4), "host1", {
+            pinkCowEnabled: true,
+        });
+        startRound(state, "Test");
+        submitAnswer(state, "p1", "Dog");
+        submitAnswer(state, "p2", "Dog");
+        state.pinkCowHolder = "p1";
+        state.players.find((p) => p.id === "p1")!.hasPinkCow = true;
+
+        const result = promoteHost(state, "p1");
+
+        expect(result).toBeNull();
+        expect(state.hostId).toBe("p1");
+        expect(state.players.map((p) => p.id)).toEqual(["p2", "p3", "p4"]);
+        expect(state.players).toHaveLength(3);
+        expect(state.answers.p1).toBeUndefined();
+        expect(Object.keys(state.answers)).toHaveLength(1);
+        expect(state.pinkCowHolder).toBeNull();
+    });
+
+    it("strips the promoted host from answer groups during reveal", () => {
+        const state = initGame(makePlayers(4), "host1");
+        startRound(state, "Test");
+        submitAnswer(state, "p1", "Dog");
+        submitAnswer(state, "p2", "Dog");
+        submitAnswer(state, "p3", "Cat");
+        closeAnswers(state);
+
+        promoteHost(state, "p2");
+
+        expect(state.hostId).toBe("p2");
+        expect(
+            state.answerGroups.some((g) => g.playerIds.includes("p2")),
+        ).toBe(false);
+        const dogGroup = state.answerGroups.find(
+            (g) => g.canonicalAnswer === "Dog",
+        );
+        expect(dogGroup!.playerIds).toEqual(["p1"]);
+    });
+
+    it("rejects answers from the promoted host afterwards", () => {
+        const state = initGame(makePlayers(3), "host1");
+        startRound(state, "Test");
+        promoteHost(state, "p1");
+
+        const result = submitAnswer(state, "p1", "Dog");
+        expect(result.type).toBe("error");
+    });
+
+    it("ends the game with the remaining player when only one remains", () => {
+        const state = initGame(makePlayers(2), "host1");
+
+        const result = promoteHost(state, "p1");
+
+        expect(result?.type).toBe("game_over");
+        expect(state.phase).toBe("game_over");
+        expect(state.winnerId).toBe("p2");
+        expect(state.players.map((p) => p.id)).toEqual(["p2"]);
+    });
+
+    it("only updates hostId when the new host was not a player", () => {
+        const state = initGame(makePlayers(3), "host1");
+
+        const result = promoteHost(state, "external-host");
+
+        expect(result).toBeNull();
+        expect(state.hostId).toBe("external-host");
+        expect(state.players).toHaveLength(3);
+        expect(state.phase).toBe("waiting");
+    });
+
+    it("removes an already-synced host from players without changing a finished game", () => {
+        const state = initGame(makePlayers(3), "host1");
+        state.phase = "game_over";
+        state.winnerId = "p3";
+        state.hostId = "p1";
+
+        const result = promoteHost(state, "p1");
+
+        expect(result).toBeNull();
+        expect(state.phase).toBe("game_over");
+        expect(state.winnerId).toBe("p3");
+        expect(state.players.map((p) => p.id)).toEqual(["p2", "p3"]);
+    });
+});
+
+describe("herd adapter host handover", () => {
+    it("removes the new host from players when the old host leaves", () => {
+        const ref = { current: initGame(makePlayers(4), "host1") };
+        let currentHost: string | null = "host1";
+        const adapter = herdRegistration.create("herd", ref, {
+            persistGameSnapshot: () => {},
+            getHostPlayerId: () => currentHost,
+            setGameTimer: () => {},
+        });
+        startRound(ref.current, "Test");
+        submitAnswer(ref.current, "p1", "Dog");
+        submitAnswer(ref.current, "p2", "Cat");
+
+        currentHost = "p1";
+        adapter.removePlayer("host1", () => {}, () => {});
+
+        expect(ref.current.hostId).toBe("p1");
+        expect(ref.current.players.map((p) => p.id)).toEqual([
+            "p2",
+            "p3",
+            "p4",
+        ]);
+        expect(ref.current.answers.p1).toBeUndefined();
+        expect(Object.keys(ref.current.answers)).toHaveLength(1);
+    });
+
+    it("promotes the acting new host before processing their action", async () => {
+        const ref = { current: initGame(makePlayers(4), "host1") };
+        let currentHost: string | null = "host1";
+        const adapter = herdRegistration.create("herd", ref, {
+            persistGameSnapshot: () => {},
+            getHostPlayerId: () => currentHost,
+            setGameTimer: () => {},
+        });
+        startRound(ref.current, "Test");
+        submitAnswer(ref.current, "p1", "Dog");
+        submitAnswer(ref.current, "p2", "Dog");
+        submitAnswer(ref.current, "p3", "Cat");
+
+        currentHost = "p3";
+        const decoded = await Effect.runPromise(
+            adapter.decodeMessage({
+                type: "herd:close_answers",
+                playerId: "p3",
+                playerName: "Player 3",
+                data: {},
+            }),
+        );
+        expect(decoded).not.toBeNull();
+        adapter.processMessage(decoded!, () => {}, () => {});
+
+        expect(ref.current.hostId).toBe("p3");
+        expect(ref.current.phase).toBe("reveal");
+        expect(ref.current.players.map((p) => p.id)).toEqual([
+            "p1",
+            "p2",
+            "p4",
+        ]);
+        expect(ref.current.answers.p3).toBeUndefined();
+        expect(
+            ref.current.answerGroups.some((g) => g.playerIds.includes("p3")),
+        ).toBe(false);
     });
 });

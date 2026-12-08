@@ -342,6 +342,14 @@ export function removePlayer(
 
     state.players.splice(idx, 1);
 
+    if (
+        state.lastResult?.type === "call_resolved" &&
+        (state.lastResult.cardTakerId === playerId ||
+            state.lastResult.callerId === playerId)
+    ) {
+        state.lastResult = null;
+    }
+
     if (state.players.length < 3) {
         state.phase = "game_over";
         state.loserId = null;

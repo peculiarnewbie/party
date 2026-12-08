@@ -1,11 +1,4 @@
-import {
-    createEffect,
-    createMemo,
-    createSignal,
-    onCleanup,
-    Show,
-    For,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, Show, For } from "solid-js";
 import type { Component } from "solid-js";
 import type { PokerActionType } from "~/game/poker";
 import { evaluateBestHand } from "~/game/poker/engine";
@@ -52,33 +45,36 @@ export const PokerRoom: Component<{
 }> = (props) => {
     const gameView = () => props.connection.view();
     const [amount, setAmount] = createSignal("20");
-    const [actionError, setActionError] = createSignal<string | null>(null);
     const layout = () => props.initialLayout ?? "table";
     const isController = () => layout() === "controller";
     const isMyTurn = () =>
         !!props.playerId && gameView()?.actingPlayerId === props.playerId;
 
-    createEffect(gameView, (view) => {
-        if (!view) return;
-        setActionError(null);
-        if (view.minBetOrRaise !== null) {
-            setAmount(String(view.minBetOrRaise));
-        }
-    });
+    createEffect(
+        () => {
+            const view = gameView();
+            if (!view || view.minBetOrRaise === null) return null;
+            const committed =
+                view.players.find((player) => player.id === props.playerId)
+                    ?.committedThisStreet ?? 0;
+            const minTotal = view.legalActions.includes("raise")
+                ? committed + view.minBetOrRaise
+                : view.minBetOrRaise;
+            return {
+                key: `${view.actingPlayerId}:${view.street}:${view.minBetOrRaise}:${committed}`,
+                amount: String(minTotal),
+            };
+        },
+        (next, previous) => {
+            if (next && next.key !== previous?.key) setAmount(next.amount);
+        },
+    );
 
     createEffect(isMyTurn, (mine, previous) => {
         if (!mine || previous) return;
         playSfx("turn");
         buzz([60, 40, 60]);
     });
-
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "poker:action_result") {
-                setActionError(event.data.error);
-            }
-        }),
-    );
 
     const actingPlayerName = () => {
         const view = gameView();
@@ -106,6 +102,11 @@ export const PokerRoom: Component<{
     });
     const myWinnings = () =>
         props.playerId ? (winningsByPlayer(results())[props.playerId] ?? 0) : 0;
+    const myPotResult = () =>
+        results().find(
+            (result) =>
+                !!props.playerId && result.winnerIds.includes(props.playerId),
+        ) ?? results()[0];
     createEffect(
         () => ({ won: myWinnings(), controller: isController() }),
         (next, previous) => {
@@ -119,9 +120,15 @@ export const PokerRoom: Component<{
     const sendAction = (type: PokerActionType, numericAmount?: number) => {
         if (!props.playerId) return;
 
+        const rawAmount = numericAmount ?? Number(amount());
         const data =
             type === "bet" || type === "raise"
-                ? { type, amount: numericAmount ?? Number(amount()) }
+                ? {
+                      type,
+                      amount: Number.isFinite(rawAmount)
+                          ? Math.trunc(rawAmount)
+                          : 0,
+                  }
                 : { type };
 
         props.connection.send({
@@ -139,7 +146,7 @@ export const PokerRoom: Component<{
             stack={gameView()?.myStack ?? 0}
             amount={amount()}
             setAmount={setAmount}
-            isSpectator={gameView()?.isSpectator ?? true}
+            isSpectator={gameView()?.isSpectator ?? false}
             isMyTurn={isMyTurn()}
             onAction={sendAction}
             pot={pot()}
@@ -151,14 +158,16 @@ export const PokerRoom: Component<{
     );
 
     const errorBanner = () => (
-        <Show when={actionError()}>
-            <div
-                data-testid="poker-action-error"
-                role="alert"
-                class="border-2 border-[#1a1a1a] bg-[#c0261a] px-4 pt-2 pb-1.5 font-bebas tracking-[.12em] text-[#f7f2de] shadow-[4px_4px_0_#1a1a1a] animate-wiggle"
-            >
-                {actionError()}
-            </div>
+        <Show when={props.connection.error()}>
+            {(message) => (
+                <div
+                    data-testid="poker-action-error"
+                    role="alert"
+                    class="border-2 border-[#1a1a1a] bg-[#c0261a] px-4 pt-2 pb-1.5 font-bebas tracking-[.12em] text-[#f7f2de] shadow-[4px_4px_0_#1a1a1a] animate-wiggle"
+                >
+                    {message()}
+                </div>
+            )}
         </Show>
     );
 
@@ -406,9 +415,9 @@ export const PokerRoom: Component<{
                                 +{myWinnings()}
                             </p>
                             <p class="font-bebas tracking-[.2em] text-[#5a5040]">
-                                {results()[0]?.uncontested
+                                {myPotResult()?.uncontested
                                     ? "Everyone folded"
-                                    : results()[0]?.handLabel}
+                                    : myPotResult()?.handLabel}
                             </p>
                         </Show>
                     </div>

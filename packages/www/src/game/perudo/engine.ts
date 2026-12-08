@@ -54,6 +54,7 @@ export function initGame(
         winners: null,
         totalDiceInPlay,
         revealTimerActive: false,
+        nextPalificoRound: false,
     };
 }
 
@@ -147,6 +148,11 @@ function resolveChallenge(
 
     const activePlayersBeforeChallenge = getActivePlayers(state);
     const loserOrder = activePlayersBeforeChallenge.map((player) => player.id);
+    const challengedPalificoRound = state.palificoRound;
+    const revealedDiceByPlayer: Record<string, FaceValue[]> = {};
+    for (const player of state.players) {
+        revealedDiceByPlayer[player.id] = [...player.dice];
+    }
     const actualCount = countDiceWithValue(state, currentBid.faceValue);
     const wasCorrect = actualCount >= currentBid.quantity;
 
@@ -175,21 +181,24 @@ function resolveChallenge(
     );
 
     const activePlayers = getActivePlayers(state);
+    const challengeResult: ChallengeResult = {
+        challengerId,
+        bidderId: currentBid.playerId,
+        bid: currentBid,
+        wasCorrect,
+        actualCount,
+        loserId,
+        loserNewCount,
+        palificoRound: challengedPalificoRound,
+        revealedDiceByPlayer,
+    };
+    state.lastChallengeResult = challengeResult;
 
     if (activePlayers.length === 1) {
         state.phase = "game_over";
         state.winners = [activePlayers[0].id];
         state.revealTimerActive = false;
-        const result: ChallengeResult = {
-            challengerId,
-            bidderId: currentBid.playerId,
-            bid: currentBid,
-            wasCorrect,
-            actualCount,
-            loserId,
-            loserNewCount,
-        };
-        state.lastChallengeResult = result;
+        state.nextPalificoRound = false;
         return { type: "game_over", winners: state.winners };
     }
 
@@ -207,19 +216,9 @@ function resolveChallenge(
         (player) => player.id === nextStartingPlayerId,
     );
 
-    state.lastChallengeResult = {
-        challengerId,
-        bidderId: currentBid.playerId,
-        bid: currentBid,
-        wasCorrect,
-        actualCount,
-        loserId,
-        loserNewCount,
-    };
-
     state.phase = "revealing";
     state.revealTimerActive = true;
-    state.palificoRound = palificoNext;
+    state.nextPalificoRound = palificoNext;
 
     return {
         type: "player_eliminated",
@@ -231,7 +230,7 @@ function resolveChallenge(
         loserNewCount,
         nextPlayerIndex: nextStartingPlayerIndex,
         nextStartingPlayerIndex,
-        palificoRound: state.palificoRound,
+        palificoRound: palificoNext,
         wasCorrect,
     };
 }
@@ -255,6 +254,12 @@ function startNextRound(
         0,
     );
 
+    state.palificoRound =
+        state.nextPalificoRound ??
+        (state.lastChallengeResult
+            ? state.lastChallengeResult.loserNewCount === 1
+            : state.palificoRound);
+    state.nextPalificoRound = false;
     state.currentBid = null;
     state.bidHistory = [];
     state.roundNumber++;
@@ -446,12 +451,29 @@ export function removePlayer(
         state.startingPlayerIndex--;
     }
 
+    for (const player of activePlayers) {
+        if (player.dice.length > 0) {
+            player.dice = rollDice(player.dice.length);
+        }
+    }
+
     state.totalDiceInPlay = activePlayers.reduce(
         (sum, p) => sum + p.dice.length,
         0,
     );
 
+    if (state.phase === "revealing") {
+        state.palificoRound =
+            state.nextPalificoRound ??
+            (state.lastChallengeResult
+                ? state.lastChallengeResult.loserNewCount === 1
+                : state.palificoRound);
+        state.nextPalificoRound = false;
+    }
+    state.lastChallengeResult = null;
+    state.revealTimerActive = false;
     state.currentBid = null;
+    state.bidHistory = [];
     state.phase = "round_start";
 
     return null;

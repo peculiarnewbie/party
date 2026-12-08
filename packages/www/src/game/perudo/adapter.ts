@@ -167,6 +167,7 @@ export const perudoModule = defineGame({
         challenge: emptyDataSchema,
         start_round: emptyDataSchema,
     },
+    staleGuard: true,
     init(players, ctx) {
         return initGame(
             players.map((player) => ({ id: player.id, name: player.name })),

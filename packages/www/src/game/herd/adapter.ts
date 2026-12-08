@@ -7,6 +7,7 @@ import {
     endGameByHost,
     initGame,
     processAction,
+    promoteHost,
     removePlayer as removeHerdPlayer,
 } from "./engine";
 import { herdStateSchema } from "./schemas";
@@ -141,8 +142,18 @@ export const herdModule = defineGame({
         );
     },
     reduce(state, action, ctx) {
-        if (ctx.isHost && state.hostId !== ctx.playerId) {
-            state.hostId = ctx.playerId;
+        const promotion =
+            ctx.isHost &&
+            (state.hostId !== ctx.playerId ||
+                state.players.some((player) => player.id === ctx.playerId))
+                ? promoteHost(state, ctx.playerId)
+                : null;
+        if (promotion?.type === "game_over") {
+            return {
+                ok: true,
+                state,
+                gameOver: { winnerId: promotion.winnerId },
+            };
         }
 
         const engineAction =
@@ -197,6 +208,9 @@ export const herdModule = defineGame({
             shuffle: (items) => ctx.rng.shuffle(items),
         });
         if (result.type === "error") {
+            if (promotion) {
+                return { ok: true, state };
+            }
             return { ok: false, error: result.message };
         }
 
@@ -221,16 +235,21 @@ export const herdModule = defineGame({
             : ids;
     },
     onPlayerLeave(state, playerId, ctx) {
-        if (ctx.hostId && state.hostId !== ctx.hostId) {
-            state.hostId = ctx.hostId;
-        }
+        const promotion =
+            ctx.hostId &&
+            (state.hostId !== ctx.hostId ||
+                state.players.some((player) => player.id === ctx.hostId))
+                ? promoteHost(state, ctx.hostId)
+                : null;
         const result = removeHerdPlayer(state, playerId);
+        const gameOverResult =
+            result?.type === "game_over" ? result : promotion;
         return {
             ok: true,
             state,
             gameOver:
-                result?.type === "game_over"
-                    ? { winnerId: result.winnerId }
+                gameOverResult?.type === "game_over"
+                    ? { winnerId: gameOverResult.winnerId }
                     : undefined,
         };
     },

@@ -255,7 +255,7 @@ describe("yahtzeeModule adapter", () => {
             },
         });
 
-        expect(harness.broadcastLog[1]).toEqual({
+        expect(harness.broadcastLog[0]).toEqual({
             type: "yahtzee:action",
             data: {
                 type: "claim_submitted",
@@ -312,6 +312,46 @@ describe("yahtzeeModule adapter", () => {
                 },
             },
         });
+    });
+
+    it("does not broadcast private dice on roll or hold in lying mode", async () => {
+        vi.spyOn(Math, "random")
+            .mockReturnValueOnce(1 / 6)
+            .mockReturnValueOnce(1 / 6)
+            .mockReturnValueOnce(1 / 6)
+            .mockReturnValueOnce(4 / 6)
+            .mockReturnValueOnce(4 / 6);
+        const harness = createHarness("lying");
+
+        harness.initGame();
+        harness.broadcastLog.length = 0;
+        harness.sendLogByPlayer.p1.length = 0;
+        harness.sendLogByPlayer.p2.length = 0;
+
+        await harness.processMessage({
+            type: "yahtzee:roll",
+            playerId: "p1",
+            playerName: "Alice",
+            data: {},
+        });
+
+        expect(harness.broadcastLog).toEqual([]);
+        expect(harness.sendLogByPlayer.p1[0]).toMatchObject({
+            type: "yahtzee:state",
+            data: { dice: [2, 2, 2, 5, 5] },
+        });
+        expect(harness.sendLogByPlayer.p2[0]).not.toMatchObject({
+            data: { dice: [2, 2, 2, 5, 5] },
+        });
+
+        await harness.processMessage({
+            type: "yahtzee:toggle_hold",
+            playerId: "p1",
+            playerName: "Alice",
+            data: { diceIndex: 0 },
+        });
+
+        expect(harness.broadcastLog).toEqual([]);
     });
 
     it("returns errors only to the acting player for invalid messages", async () => {

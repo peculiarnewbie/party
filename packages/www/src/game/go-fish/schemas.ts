@@ -37,6 +37,7 @@ export const goFishResultSchema = Schema.Union([
         playerId: Schema.mutableKey(Schema.String),
         drewAskedRank: Schema.mutableKey(Schema.Boolean),
         bookMade: Schema.mutableKey(Schema.Boolean),
+        drewCard: Schema.optionalKey(Schema.mutableKey(Schema.Boolean)),
     }),
     Schema.Struct({
         type: Schema.mutableKey(Schema.Literal("game_over")),

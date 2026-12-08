@@ -25,7 +25,14 @@ function makeProps(overrides: Partial<Parameters<typeof RoomLobby>[0]> = {}) {
 }
 
 describe("RoomLobby", () => {
-    it.each(["poker", "herd", "fun_facts", "cheese_thief"] as const)(
+    it.each([
+        "poker",
+        "herd",
+        "fun_facts",
+        "cheese_thief",
+        "yahtzee",
+        "go_fish",
+    ] as const)(
         "sets the device layout and disconnect grace for %s in the lobby",
         (selectedGameType) => {
             const onLayoutChange = vi.fn();
@@ -177,5 +184,87 @@ describe("RoomLobby", () => {
         const { getByRole, getByText } = render(() => <RoomLobby {...props} />);
         expect(getByText(/HOST DECIDES/i)).toBeInTheDocument();
         expect(getByRole("button", { name: /texas hold'em/i })).toBeDisabled();
+    });
+
+    it("limits the name input to 40 characters", () => {
+        const { getByTestId } = render(() => (
+            <RoomLobby {...makeProps({ name: "Alice" })} />
+        ));
+        expect(getByTestId("room-name-input")).toHaveAttribute(
+            "maxlength",
+            "40",
+        );
+    });
+
+    it("trims and slices the name on join", () => {
+        const onJoin = vi.fn();
+        const longName = `  ${"x".repeat(50)}  `;
+        const { getByRole } = render(() => (
+            <RoomLobby
+                {...makeProps({ name: longName, isJoined: false, onJoin })}
+            />
+        ));
+        fireEvent.click(getByRole("button", { name: /join/i }));
+        flush();
+        expect(onJoin).toHaveBeenCalledWith("x".repeat(40));
+    });
+
+    it("disables Join for whitespace-only names", () => {
+        const { getByRole } = render(() => (
+            <RoomLobby {...makeProps({ name: "   ", isJoined: false })} />
+        ));
+        expect(getByRole("button", { name: /join/i })).toBeDisabled();
+    });
+
+    it("shows 3+ PLAYERS for herd", () => {
+        const { getAllByText } = render(() => (
+            <RoomLobby {...makeProps({ selectedGameType: "herd" })} />
+        ));
+        expect(getAllByText("3+ PLAYERS").length).toBeGreaterThanOrEqual(1);
+    });
+
+    it("shows NO PLAYERS YET instead of CONNECTING for an empty room", () => {
+        const { getByText, queryByText } = render(() => (
+            <RoomLobby {...makeProps({ players: [] })} />
+        ));
+        expect(getByText("NO PLAYERS YET")).toBeInTheDocument();
+        expect(queryByText("CONNECTING...")).toBeNull();
+    });
+
+    it("hides Cancel when not joined and shows it while renaming when joined", () => {
+        const unjoined = render(() => (
+            <RoomLobby {...makeProps({ name: "Alice", isJoined: false })} />
+        ));
+        expect(unjoined.queryByTestId("room-cancel-button")).toBeNull();
+        unjoined.unmount();
+
+        const joined = render(() => (
+            <RoomLobby
+                {...makeProps({
+                    name: "Alice",
+                    isJoined: true,
+                    players: [{ id: pid("p1"), name: "Alice" }],
+                })}
+            />
+        ));
+        expect(joined.queryByTestId("room-cancel-button")).toBeNull();
+        fireEvent.click(joined.getByRole("button", { name: /rename/i }));
+        flush();
+        expect(joined.getByTestId("room-cancel-button")).toBeInTheDocument();
+    });
+
+    it("locks the name input for an already-joined user on mount", () => {
+        const { getByTestId, getByRole } = render(() => (
+            <RoomLobby
+                {...makeProps({
+                    name: "Alice",
+                    isJoined: true,
+                    players: [{ id: pid("p1"), name: "Alice" }],
+                })}
+            />
+        ));
+        flush();
+        expect(getByTestId("room-name-input")).toBeDisabled();
+        expect(getByRole("button", { name: /rename/i })).toBeInTheDocument();
     });
 });

@@ -39,7 +39,10 @@ export function getPlayerView(
         const isMyTurn =
             playerId !== null && publicView.currentPlayerId === playerId;
         const players: PerudoPlayerInfo[] =
-            publicView.phase === "revealing" || playerId === null
+            publicView.phase === "revealing" ||
+            (publicView.phase === "game_over" &&
+                publicView.lastChallengeResult !== null) ||
+            playerId === null
                 ? publicView.players
                 : publicView.players.map((p) => {
                       if (p.id !== playerId || p.eliminated) {
@@ -100,9 +103,16 @@ export function getPlayerView(
         ];
     const isMyTurn = currentPlayer?.id === playerId;
 
+    const revealedPhase =
+        state.phase === "revealing" || state.phase === "game_over";
+    const revealedDiceByPlayer = revealedPhase
+        ? state.lastChallengeResult?.revealedDiceByPlayer
+        : undefined;
+
     const players: PerudoPlayerInfo[] = state.players.map((p) => {
         const isCurrent = currentPlayer?.id === p.id;
         const isStarting = startingPlayer?.id === p.id;
+        const snapshotDice = revealedDiceByPlayer?.[p.id];
         return {
             id: p.id,
             name: p.name,
@@ -111,10 +121,13 @@ export function getPlayerView(
             isCurrentPlayer: isCurrent,
             isStartingPlayer: isStarting,
             dice:
-                (p.id === playerId || state.phase === "revealing") &&
-                !p.eliminated
-                    ? [...p.dice]
-                    : null,
+                snapshotDice !== undefined
+                    ? [...snapshotDice]
+                    : revealedPhase && state.lastChallengeResult !== null
+                      ? [...p.dice]
+                      : p.id === playerId && !p.eliminated
+                        ? [...p.dice]
+                        : null,
         };
     });
 

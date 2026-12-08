@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/solid-router";
 import { createSignal } from "solid-js";
-import { normalizeRoomId } from "~/utils/room-id";
+import { isValidRoomId, normalizeRoomId } from "~/utils/room-id";
 
 export const Route = createFileRoute("/room/")({
     component: RouteComponent,
@@ -12,8 +12,8 @@ function RouteComponent() {
     const joinRoom = (e: Event) => {
         e.preventDefault();
         const nextRoomId = normalizeRoomId(roomId());
-        if (nextRoomId) {
-            window.location.href = `/room/${nextRoomId}`;
+        if (isValidRoomId(nextRoomId)) {
+            window.location.href = `/room/${encodeURIComponent(nextRoomId)}`;
         }
     };
 

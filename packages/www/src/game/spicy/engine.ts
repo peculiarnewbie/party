@@ -605,6 +605,33 @@ export function removePlayer(
         return endGame(state, "not_enough_players");
     }
 
+    if (
+        state.phase === "last_card_window" &&
+        state.pendingLastCardPlayerId !== null &&
+        playerId !== state.pendingLastCardPlayerId &&
+        state.safePassPlayerIds.length >= state.players.length - 1
+    ) {
+        const pendingPlayerId = state.pendingLastCardPlayerId;
+        if (
+            state.currentPlayerId === playerId ||
+            !getPlayer(state, state.currentPlayerId)
+        ) {
+            state.currentPlayerId = getNextPlayerId(state, previousPlayerId);
+        }
+        state.pendingLastCardPlayerId = null;
+        state.safePassPlayerIds = [];
+        const events: SpicyResult[] = [];
+        const trophyResult = finalizeTrophy(state, pendingPlayerId, events);
+        if (!trophyResult.ended) {
+            state.phase = "playing";
+        }
+        return (
+            events.find((event) => event.type === "game_over") ??
+            events.find((event) => event.type === "trophy_awarded") ??
+            null
+        );
+    }
+
     if (state.pendingLastCardPlayerId === playerId) {
         state.pendingLastCardPlayerId = null;
         state.phase = "playing";

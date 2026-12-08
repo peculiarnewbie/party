@@ -57,6 +57,7 @@ export const flip7Module = defineGame({
         }),
         next_round: emptyDataSchema,
     },
+    staleGuard: true,
     init(players, ctx) {
         if (ctx.hostId === null) {
             throw new Error("Cannot init flip_7: hostId is null");

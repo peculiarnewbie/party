@@ -341,4 +341,66 @@ describe("removePlayer", () => {
         removePlayer(state, state.players[0].id);
         expect(state.phase).toBe("reveal");
     });
+
+    it("removes votes cast for the departed player", () => {
+        const state = initGame(makePlayers(4), "host1");
+        processAction(state, { type: "start_day", hostId: "host1" });
+        processAction(state, { type: "start_voting", hostId: "host1" });
+
+        processAction(state, {
+            type: "cast_vote",
+            playerId: "p1",
+            targetId: "p3",
+        });
+        processAction(state, {
+            type: "cast_vote",
+            playerId: "p2",
+            targetId: "p3",
+        });
+        processAction(state, {
+            type: "cast_vote",
+            playerId: "p3",
+            targetId: "p1",
+        });
+        processAction(state, {
+            type: "cast_vote",
+            playerId: "p4",
+            targetId: "p2",
+        });
+
+        removePlayer(state, "p3");
+
+        expect(state.votes).toEqual({ p4: "p2" });
+    });
+
+    it("rejects next_round with fewer than 2 players instead of crashing", () => {
+        const oneLeft = initGame(makePlayers(2), "host1");
+        removePlayer(oneLeft, oneLeft.players[0].id);
+        expect(oneLeft.players).toHaveLength(1);
+        expect(oneLeft.phase).toBe("reveal");
+
+        const oneResult = processAction(oneLeft, {
+            type: "next_round",
+            hostId: "host1",
+        });
+        expect(oneResult).toEqual({
+            type: "error",
+            message: "Need at least 2 players to play again",
+        });
+        expect(oneLeft.phase).toBe("reveal");
+
+        const noneLeft = initGame(makePlayers(2), "host1");
+        removePlayer(noneLeft, noneLeft.players[0].id);
+        removePlayer(noneLeft, noneLeft.players[0].id);
+        expect(noneLeft.players).toHaveLength(0);
+
+        const noneResult = processAction(noneLeft, {
+            type: "next_round",
+            hostId: "host1",
+        });
+        expect(noneResult).toEqual({
+            type: "error",
+            message: "Need at least 2 players to play again",
+        });
+    });
 });

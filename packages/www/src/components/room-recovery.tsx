@@ -1,4 +1,11 @@
-import { For, Show, createSignal, onSettled } from "solid-js";
+import {
+    For,
+    Show,
+    createEffect,
+    createMemo,
+    createSignal,
+    onCleanup,
+} from "solid-js";
 import type { RoomRecovery } from "~/game";
 import type { ConnectionStatus } from "~/room/types";
 
@@ -12,13 +19,28 @@ export function RoomRecoveryPanel(props: {
     suspended?: boolean;
     onManage?: (playerId: string, action: RecoveryAction) => void;
     onRetry?: () => void;
+    onResetSession?: () => void;
 }) {
     const [now, setNow] = createSignal(Date.now());
-    onSettled(() => {
-        const timer = setInterval(() => setNow(Date.now()), 1000);
-        return () => clearInterval(timer);
-    });
     const offline = () => props.recovery?.offline ?? [];
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const needsTimer = createMemo(() =>
+        offline().some(
+            (entry) => entry.status === "waiting" && entry.deadline !== null,
+        ),
+    );
+    createEffect(needsTimer, (needsTimerNow) => {
+        if (timer !== undefined) {
+            clearInterval(timer);
+            timer = undefined;
+        }
+        if (!needsTimerNow) return;
+        setNow(Date.now());
+        timer = setInterval(() => setNow(Date.now()), 1000);
+    });
+    onCleanup(() => {
+        if (timer !== undefined) clearInterval(timer);
+    });
     const buttonClass =
         "border-2 border-ink bg-paper px-3 py-1 font-bebas tracking-wider shadow-[2px_2px_0_var(--color-ink)] disabled:opacity-50";
 
@@ -50,6 +72,20 @@ export function RoomRecoveryPanel(props: {
                         >
                             Retry connection
                         </button>
+                        <Show
+                            when={
+                                props.status === "session_expired" &&
+                                props.onResetSession
+                            }
+                        >
+                            <button
+                                type="button"
+                                class={buttonClass}
+                                onClick={() => props.onResetSession?.()}
+                            >
+                                Join as new player
+                            </button>
+                        </Show>
                     </div>
                 </Show>
                 <Show when={offline().length > 0}>

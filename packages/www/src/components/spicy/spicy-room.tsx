@@ -1,11 +1,4 @@
-import {
-    createEffect,
-    createSignal,
-    untrack,
-    For,
-    onCleanup,
-    Show,
-} from "solid-js";
+import { createEffect, createSignal, untrack, For, Show } from "solid-js";
 import { TableButton } from "~/components/casino/table-button";
 import { TablePanel } from "~/components/casino/table-panel";
 import { SpicyBoard, SpicyStatus } from "./spicy-board";
@@ -22,6 +15,7 @@ import type {
     SpicyClientOutgoing,
 } from "~/game/spicy/connection";
 import type { PartyLayout } from "~/components/party-layout-controls";
+import { createActionLock } from "~/game/use-action-lock";
 
 interface SpicyRoomProps {
     roomId: string;
@@ -39,7 +33,6 @@ export function SpicyRoom(props: SpicyRoomProps) {
     const [selectedId, setSelectedId] = createSignal<string | null>(null);
     const [number, setNumber] = createSignal(1);
     const [spice, setSpice] = createSignal<SpiceType>("chili");
-    const [error, setError] = createSignal<string | null>(null);
     const selected = () =>
         view()?.myHand.find((card) => card.id === selectedId());
     createEffect(
@@ -53,17 +46,14 @@ export function SpicyRoom(props: SpicyRoomProps) {
                     setNumber(current.allowedDeclarationNumbers[0] ?? 1);
                 if (!current.allowedDeclarationSpices.includes(spice()))
                     setSpice(current.allowedDeclarationSpices[0] ?? "chili");
-                setError(null);
             }),
     );
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "spicy:error") setError(event.data.message);
-        }),
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
     );
     const send = (message: SpicyClientOutgoing) => {
-        setError(null);
-        props.connection.send(message);
+        actionLock.run(() => props.connection.send(message));
     };
     const play = () => {
         const card = selected();
@@ -87,7 +77,8 @@ export function SpicyRoom(props: SpicyRoomProps) {
                     <div>
                         <h1 class="font-bebas text-4xl">SPICY</h1>
                         <p class="font-bebas text-sm tracking-widest text-muted">
-                            ROOM {props.roomId.toUpperCase()}
+                            ROOM {props.roomId.toUpperCase()} ·{" "}
+                            {view()?.trophiesRemaining ?? "—"} TROPHIES LEFT
                         </p>
                     </div>
                     <Show when={props.isHost && view()?.phase !== "game_over"}>
@@ -110,7 +101,7 @@ export function SpicyRoom(props: SpicyRoomProps) {
                             <SpicyStatus
                                 view={spicyTableViewFromPlayer(current())}
                             />
-                            <Show when={error()}>
+                            <Show when={props.connection.error()}>
                                 {(message) => (
                                     <p
                                         role="alert"
@@ -132,6 +123,7 @@ export function SpicyRoom(props: SpicyRoomProps) {
                                             <TableButton
                                                 label="Challenge number"
                                                 tone="tomato"
+                                                disabled={actionLock.pending()}
                                                 onClick={() =>
                                                     send({
                                                         type: "spicy:challenge",
@@ -154,6 +146,7 @@ export function SpicyRoom(props: SpicyRoomProps) {
                                             <TableButton
                                                 label="Challenge spice"
                                                 tone="tomato"
+                                                disabled={actionLock.pending()}
                                                 onClick={() =>
                                                     send({
                                                         type: "spicy:challenge",
@@ -184,6 +177,7 @@ export function SpicyRoom(props: SpicyRoomProps) {
                                             <TableButton
                                                 class="col-span-2"
                                                 tone="teal"
+                                                disabled={actionLock.pending()}
                                                 onClick={() =>
                                                     send({
                                                         type: "spicy:confirm_last_card",
@@ -312,6 +306,7 @@ export function SpicyRoom(props: SpicyRoomProps) {
                                             <TableButton
                                                 disabled={
                                                     !selected() ||
+                                                    actionLock.pending() ||
                                                     !current().allowedDeclarationNumbers.includes(
                                                         number(),
                                                     ) ||
@@ -328,6 +323,7 @@ export function SpicyRoom(props: SpicyRoomProps) {
                                             <Show when={current().canPass}>
                                                 <TableButton
                                                     class="w-full"
+                                                    disabled={actionLock.pending()}
                                                     onClick={() =>
                                                         send({
                                                             type: "spicy:pass",

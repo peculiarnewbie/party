@@ -43,7 +43,7 @@ export function YahtzeeTableDisplay(props: { view: YahtzeeTableView }) {
                         </For>
                     </div>
                 </Show>
-                <Show when={props.view.winners}>
+                <Show when={(props.view.winners?.length ?? 0) > 0}>
                     <div class="font-bebas text-3xl text-sun">
                         {props.view.players
                             .filter((player) =>

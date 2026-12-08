@@ -71,7 +71,10 @@ export function SpicyStatus(props: {
                                 →
                             </span>
                             {person(
-                                props.view.currentPlayerId,
+                                props.view.phase === "last_card_window" &&
+                                    props.view.pendingLastCardPlayerId
+                                    ? props.view.pendingLastCardPlayerId
+                                    : props.view.currentPlayerId,
                                 props.view.phase === "last_card_window"
                                     ? "LAST CARD"
                                     : "TURN",
@@ -173,7 +176,7 @@ export function SpicyBoard(props: { view: SpicyTableView; display?: boolean }) {
             <For each={props.view.players}>
                 {(player, index) => (
                     <div
-                        class={`min-w-0 border-3 border-ink p-3 shadow-ink ${player.isCurrentPlayer ? "bg-sun" : "bg-cream"}`}
+                        class={`min-w-0 border-3 border-ink p-3 shadow-ink ${props.view.phase === "last_card_window" ? (props.view.pendingLastCardPlayerId === player.id ? "bg-sun" : "bg-cream") : player.isCurrentPlayer ? "bg-sun" : "bg-cream"}`}
                     >
                         <div class="flex items-center gap-3">
                             <PlayerAvatar

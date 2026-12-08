@@ -43,6 +43,7 @@ export const skullModule = defineGame({
             playerId: Schema.mutableKey(Schema.String),
         }),
     },
+    staleGuard: true,
     init(players, ctx) {
         return initGame(
             players.map((player) => ({ id: player.id, name: player.name })),

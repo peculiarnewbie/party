@@ -258,6 +258,13 @@ export const yahtzeeModule = defineGame({
             };
         }
 
+        if (
+            state.mode === "lying" &&
+            (result.type === "rolled" || result.type === "held_toggled")
+        ) {
+            return { ok: true, state };
+        }
+
         return { ok: true, state, effects: [result] };
     },
     publicView: (state): YahtzeeTableView | null => getYahtzeeTableView(state),

@@ -7,7 +7,9 @@ import {
     onSettled,
     Show,
     Switch,
+    Errored as ErrorBoundary,
 } from "solid-js";
+import { nanoid } from "nanoid";
 import { Dynamic } from "@solidjs/web";
 import { RoomRecoveryPanel } from "~/components/room-recovery";
 import { RoomLobby } from "~/components/room-lobby";
@@ -21,7 +23,8 @@ import { getClientGameEntry } from "~/room/client-game-registry";
 import { createRoomClientPool } from "~/room/room-client-pool";
 import { installPartyDevtoolsApi } from "~/room/devtools-api";
 import { setCookie } from "~/utils/cookies";
-import { normalizeRoomId } from "~/utils/room-id";
+import { isValidRoomId, normalizeRoomId } from "~/utils/room-id";
+import { clearRoomSessionToken } from "~/room/room-session-storage";
 
 const PartyDisplay = lazy(() =>
     import("~/components/party-display").then((module) => ({
@@ -60,25 +63,102 @@ export const Route = createFileRoute("/room/$roomId/")({
 function RouteComponent() {
     const params = Route.useParams();
     const search = Route.useSearch();
+    const normalizedRoomId = () => normalizeRoomId(params().roomId);
     return (
-        <Show when={search().view === "display"} fallback={<PlayerRoom />}>
-            <Loading fallback={<RoomLoadingFallback label="Loading display…" />}>
-                <PartyDisplay roomId={normalizeRoomId(params().roomId)} />
-            </Loading>
+        <Show
+            when={isValidRoomId(normalizedRoomId())}
+            fallback={<InvalidRoomCode />}
+        >
+            <Show
+                when={search().view === "display"}
+                fallback={
+                    <Show when={normalizedRoomId()} keyed>
+                        {(id) => <PlayerRoom roomId={id} />}
+                    </Show>
+                }
+            >
+                <ErrorBoundary
+                    fallback={(_err, reset) => (
+                        <RoomErrorFallback onReset={reset} />
+                    )}
+                >
+                    <Loading
+                        fallback={
+                            <RoomLoadingFallback label="Loading display…" />
+                        }
+                    >
+                        <PartyDisplay roomId={normalizedRoomId()} />
+                    </Loading>
+                </ErrorBoundary>
+            </Show>
         </Show>
     );
 }
 
-function PlayerRoom() {
+function InvalidRoomCode() {
+    return (
+        <div class="min-h-screen bg-[#ddd5c4] text-[#1a1a1a] font-karla flex items-center justify-center px-6">
+            <div class="max-w-md w-full border-2 border-[#1a1a1a] bg-[#c9c0b0] px-6 py-8 shadow-[6px_6px_0_#1a1a1a] text-center">
+                <h1 class="font-bebas text-[2.2rem] leading-[.92] tracking-[.06em] mb-3">
+                    Invalid room code
+                </h1>
+                <p class="text-[.95rem] leading-relaxed text-[#5a5040] mb-6">
+                    That room code does not look right. Check the link and try
+                    again.
+                </p>
+                <a
+                    href="/"
+                    class="inline-block font-bebas text-[1rem] tracking-[.14em] bg-[#1a1a1a] text-[#ddd5c4] border-2 border-[#1a1a1a] px-5 py-3 shadow-[3px_3px_0_#9a9080] transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#9a9080]"
+                >
+                    GO HOME
+                </a>
+            </div>
+        </div>
+    );
+}
+
+function RoomErrorFallback(props: { onReset: () => void }) {
+    return (
+        <div class="min-h-screen bg-[#ddd5c4] text-[#1a1a1a] font-karla flex items-center justify-center px-6">
+            <div class="max-w-md w-full border-2 border-[#1a1a1a] bg-[#c9c0b0] px-6 py-8 shadow-[6px_6px_0_#1a1a1a] text-center">
+                <h1 class="font-bebas text-[2.2rem] leading-[.92] tracking-[.06em] mb-3">
+                    Something went wrong
+                </h1>
+                <p class="text-[.95rem] leading-relaxed text-[#5a5040] mb-6">
+                    This view could not be loaded. Try again, or reload the page
+                    to pick up where you left off.
+                </p>
+                <div class="flex flex-col gap-3 sm:flex-row sm:justify-center">
+                    <button
+                        type="button"
+                        onClick={() => props.onReset()}
+                        class="font-bebas text-[1rem] tracking-[.14em] bg-[#1a1a1a] text-[#ddd5c4] border-2 border-[#1a1a1a] px-5 py-3 shadow-[3px_3px_0_#9a9080] transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#9a9080]"
+                    >
+                        TRY AGAIN
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        class="font-bebas text-[1rem] tracking-[.14em] bg-[#ddd5c4] text-[#1a1a1a] border-2 border-[#1a1a1a] px-5 py-3 shadow-[3px_3px_0_#9a9080] transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#9a9080]"
+                    >
+                        RELOAD PAGE
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function PlayerRoom(props: { roomId: string }) {
     const navigate = Route.useNavigate();
     const params = Route.useParams();
     const search = Route.useSearch();
-    const roomId = () => normalizeRoomId(params().roomId);
+    const roomId = () => props.roomId;
 
     onSettled(() => {
         if (roomId() !== params().roomId) {
             window.location.replace(
-                `/room/${roomId()}${window.location.search}`,
+                `/room/${encodeURIComponent(roomId())}${window.location.search}`,
             );
         }
     });
@@ -144,6 +224,12 @@ function PlayerRoom() {
     const resumeRoom = () => send("resume_room");
     const restartRoom = () => send("restart_room");
 
+    const onResetSession = () => {
+        clearRoomSessionToken(roomId(), playerId());
+        setCookie("playerId", nanoid(10));
+        window.location.reload();
+    };
+
     const handleLayoutChange = (nextLayout: "controller" | "table") => {
         void navigate({
             search: {
@@ -170,6 +256,9 @@ function PlayerRoom() {
     );
     const myGameStatus = createMemo<GameParticipantStatus | null>(
         () => myGameParticipant()?.status ?? null,
+    );
+    const activeGameKey = createMemo(
+        () => `${roomState().gameSessionId ?? ""}:${activeGameType() ?? ""}`,
     );
     const canAccessCurrentGame = createMemo(
         () =>
@@ -201,6 +290,7 @@ function PlayerRoom() {
                     client().disconnect();
                     client().connect();
                 }}
+                onResetSession={onResetSession}
             />
             <fieldset
                 disabled={client().status() !== "connected"}
@@ -263,6 +353,7 @@ function PlayerRoom() {
                     <Match when={roomPhase() === "hibernated"}>
                         <HibernatedRoomState
                             roomId={roomId()}
+                            layout={layout()}
                             canManage={
                                 myGameParticipant() !== null &&
                                 myGameStatus() !== "left_game" &&
@@ -272,41 +363,57 @@ function PlayerRoom() {
                             onRestart={restartRoom}
                         />
                     </Match>
-                    <Match
-                        when={roomPhase() === "playing" && activeGameType()}
-                    >
+                    <Match when={roomPhase() === "playing" && activeGameType()}>
                         {(gameType) => (
-                            <Show
-                                when={canAccessCurrentGame()}
-                                fallback={
-                                    <GameSessionState
-                                        roomId={roomId()}
-                                        status={myGameStatus()}
-                                    />
-                                }
-                            >
-                                <Show when={activeGameEntry()}>
-                                    {(entry) => (
-                                        <Loading
-                                            fallback={
-                                                <RoomLoadingFallback label="Loading game…" />
-                                            }
-                                        >
-                                            <Dynamic
-                                                component={entry().Component}
+                            <Show when={activeGameKey()} keyed>
+                                {(_key) => (
+                                    <Show
+                                        when={canAccessCurrentGame()}
+                                        fallback={
+                                            <GameSessionState
                                                 roomId={roomId()}
-                                                playerId={playerId()}
-                                                isHost={isHost()}
                                                 layout={layout()}
-                                                gameType={gameType()}
-                                                client={client()}
-                                                envelope={envelope}
-                                                onEndGame={endGame}
-                                                onReturnToLobby={returnToLobby}
+                                                status={myGameStatus()}
                                             />
-                                        </Loading>
-                                    )}
-                                </Show>
+                                        }
+                                    >
+                                        <Show when={activeGameEntry()}>
+                                            {(entry) => (
+                                                <ErrorBoundary
+                                                    fallback={(_err, reset) => (
+                                                        <RoomErrorFallback
+                                                            onReset={reset}
+                                                        />
+                                                    )}
+                                                >
+                                                    <Loading
+                                                        fallback={
+                                                            <RoomLoadingFallback label="Loading game…" />
+                                                        }
+                                                    >
+                                                        <Dynamic
+                                                            component={
+                                                                entry()
+                                                                    .Component
+                                                            }
+                                                            roomId={roomId()}
+                                                            playerId={playerId()}
+                                                            isHost={isHost()}
+                                                            layout={layout()}
+                                                            gameType={gameType()}
+                                                            client={client()}
+                                                            envelope={envelope}
+                                                            onEndGame={endGame}
+                                                            onReturnToLobby={
+                                                                returnToLobby
+                                                            }
+                                                        />
+                                                    </Loading>
+                                                </ErrorBoundary>
+                                            )}
+                                        </Show>
+                                    </Show>
+                                )}
                             </Show>
                         )}
                     </Match>
@@ -314,9 +421,13 @@ function PlayerRoom() {
                 <Show
                     when={
                         roomPhase() === "playing" &&
-                        myGameParticipant() &&
-                        myGameStatus() !== "left_game" &&
-                        myGameStatus() !== "sitting_out"
+                        ((myGameParticipant() &&
+                            myGameStatus() !== "left_game" &&
+                            myGameStatus() !== "sitting_out") ||
+                            (allowLateJoin() &&
+                                isJoined() &&
+                                myGameStatus() !== "left_game" &&
+                                myGameStatus() !== "sitting_out"))
                     }
                 >
                     <div
@@ -353,10 +464,19 @@ function RoomLoadingFallback(props: { label: string }) {
 
 function HibernatedRoomState(props: {
     roomId: string;
+    layout?: "controller" | "table";
     canManage: boolean;
     onResume: () => void;
     onRestart: () => void;
 }) {
+    const href = () =>
+        `/room/${encodeURIComponent(props.roomId)}${
+            props.layout === "controller"
+                ? "?view=controller"
+                : typeof window !== "undefined"
+                  ? window.location.search
+                  : ""
+        }`;
     const eyebrow = () =>
         props.canManage ? "ROOM HIBERNATED" : "ROOM SUSPENDED";
     const title = () =>
@@ -388,7 +508,7 @@ function HibernatedRoomState(props: {
                     when={props.canManage}
                     fallback={
                         <a
-                            href={`/room/${props.roomId}`}
+                            href={href()}
                             class="inline-block font-bebas text-[1rem] tracking-[.14em] bg-[#1a1a1a] text-[#ddd5c4] border-2 border-[#1a1a1a] px-5 py-3 shadow-[3px_3px_0_#9a9080] transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#9a9080]"
                         >
                             REFRESH
@@ -419,8 +539,17 @@ function HibernatedRoomState(props: {
 
 function GameSessionState(props: {
     roomId: string;
+    layout?: "controller" | "table";
     status: GameParticipantStatus | null;
 }) {
+    const href = () =>
+        `/room/${encodeURIComponent(props.roomId)}${
+            props.layout === "controller"
+                ? "?view=controller"
+                : typeof window !== "undefined"
+                  ? window.location.search
+                  : ""
+        }`;
     const title = () =>
         props.status === "sitting_out"
             ? "YOUR SEAT IS WAITING FOR THE NEXT GAME"
@@ -449,7 +578,7 @@ function GameSessionState(props: {
                     {message()}
                 </p>
                 <a
-                    href={`/room/${props.roomId}`}
+                    href={href()}
                     class="inline-block font-bebas text-[1rem] tracking-[.14em] bg-[#1a1a1a] text-[#ddd5c4] border-2 border-[#1a1a1a] px-5 py-3 shadow-[3px_3px_0_#9a9080] transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#9a9080]"
                 >
                     STAY IN ROOM

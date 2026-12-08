@@ -566,6 +566,44 @@ describe("removePlayer", () => {
         removePlayer(state, "p1");
         expect(state.activePlayerId).toBe("p2");
     });
+
+    function setupCallResolved(): CockroachPokerState {
+        const state = initGame(testPlayers, noShuffle);
+        const actualCard = state.players[0].hand[0];
+        processAction(state, {
+            type: "offer_card",
+            playerId: "p1",
+            targetId: "p2",
+            cardIndex: 0,
+            claim: actualCard,
+        });
+        processAction(state, { type: "call_true", playerId: "p2" });
+        expect(state.lastResult?.type).toBe("call_resolved");
+        return state;
+    }
+
+    it("clears a ghost last result when the card taker leaves", () => {
+        const state = setupCallResolved();
+        if (state.lastResult?.type !== "call_resolved") {
+            throw new Error("expected call_resolved");
+        }
+        expect(state.lastResult.cardTakerId).toBe("p1");
+
+        removePlayer(state, "p1");
+
+        expect(state.lastResult).toBeNull();
+    });
+
+    it("keeps the last result when a different player leaves", () => {
+        const state = setupCallResolved();
+
+        removePlayer(state, "p3");
+
+        expect(state.lastResult?.type).toBe("call_resolved");
+        if (state.lastResult?.type === "call_resolved") {
+            expect(state.lastResult.cardTakerId).toBe("p1");
+        }
+    });
 });
 
 describe("endGameByHost", () => {

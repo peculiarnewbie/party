@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import type { Component } from "solid-js";
 import type { QuizConnection } from "~/game/quiz/connection";
 import type { QuizPlayer } from "~/game/quiz/schemas";
@@ -62,9 +62,24 @@ export const SampleQuizRoom: Component<{
     playerId: string | null;
     isHost: boolean;
     connection: QuizConnection;
+    onEndGame?: () => void;
+    onReturnToLobby?: () => void;
 }> = (props) => {
     const [localAnswer, setLocalAnswer] = createSignal<string | null>(null);
     const view = () => props.connection.view();
+    createEffect(
+        () => view()?.myAnswer,
+        (current, previous) => {
+            if (previous !== undefined && previous !== null && current === null)
+                setLocalAnswer(null);
+        },
+    );
+    createEffect(
+        () => props.connection.error(),
+        (message) => {
+            if (message) setLocalAnswer(null);
+        },
+    );
     const playerAnswer = () => view()?.myAnswer ?? localAnswer();
     const playerAnswers = (): PlayerAnswer[] => {
         const current = view();
@@ -87,8 +102,45 @@ export const SampleQuizRoom: Component<{
 
     return (
         <div data-testid="quiz-room" class="min-h-screen grid grid-cols-[2fr_1fr] bg-[#ddd5c4] font-karla overflow-hidden max-sm:grid-cols-1">
+            <Show
+                when={view()}
+                fallback={
+                    <div class="col-span-full flex min-h-screen items-center justify-center max-sm:px-6">
+                        <p role="status" class="font-bebas text-xl tracking-[.18em] text-[#1a3a6e]">
+                            LOADING QUIZ...
+                        </p>
+                    </div>
+                }
+            >
             {/* ── Left: question + answers ── */}
             <div class="pt-12 pr-10 pb-20 pl-12 flex flex-col justify-center min-h-screen relative z-[1] max-sm:px-6 max-sm:py-10">
+                <Show when={props.isHost}>
+                    <div class="mb-6 flex flex-wrap gap-3">
+                        <button
+                            type="button"
+                            data-testid="quiz-end-button"
+                            onClick={() => props.onEndGame?.()}
+                            class="font-bebas text-[.8rem] tracking-[.16em] bg-[#c0261a] text-[#ddd5c4] border-2 border-[#1a1a1a] px-3 py-1.5 shadow-[2px_2px_0_#1a1a1a] transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[4px_4px_0_#1a1a1a]"
+                        >
+                            END
+                        </button>
+                        <button
+                            type="button"
+                            data-testid="quiz-return-button"
+                            onClick={() => props.onReturnToLobby?.()}
+                            class="font-bebas text-[.8rem] tracking-[.16em] bg-[#ddd5c4] text-[#1a1a1a] border-2 border-[#1a1a1a] px-3 py-1.5 shadow-[2px_2px_0_#1a1a1a] transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[4px_4px_0_#1a1a1a]"
+                        >
+                            RETURN TO LOBBY
+                        </button>
+                    </div>
+                </Show>
+                <Show when={props.connection.error()}>
+                    {(message) => (
+                        <p role="alert" class="mb-6 border-2 border-[#c0261a] bg-[#ddd5c4] p-3 text-[#c0261a]">
+                            {message()}
+                        </p>
+                    )}
+                </Show>
                 <div data-testid="quiz-round-label" class="inline-block self-start font-bebas text-[.95rem] tracking-[.18em] bg-[#1a3a6e] text-[#ddd5c4] px-4 py-1 mb-6">
                     Round 1
                 </div>
@@ -129,7 +181,7 @@ export const SampleQuizRoom: Component<{
 
             {/* ── Right: navy slab ── */}
             <div
-                class="bg-[#1a3a6e] relative overflow-hidden max-sm:hidden"
+                class="bg-[#1a3a6e] relative overflow-hidden max-sm:min-h-64"
                 style={{ "clip-path": "polygon(22% 0, 100% 0, 100% 100%, 0% 100%)" }}
             >
                 {/* Concentric rings */}
@@ -231,6 +283,7 @@ export const SampleQuizRoom: Component<{
                     </div>
                 </Show>
             </div>
+            </Show>
         </div>
     );
 };

@@ -45,7 +45,7 @@ test.describe("poker-seeded", () => {
         expect(messages).toEqual([
             {
                 type: "poker:act",
-                data: { type: "raise", amount: 100 },
+                data: { type: "raise", amount: 120 },
             },
         ]);
     });

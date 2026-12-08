@@ -154,16 +154,18 @@ describe("display client resilience", () => {
         expect(TestSocket.instances).toHaveLength(2);
     });
 
-    it("handles malformed messages without freezing in error state", async () => {
+    it("reconnects on a malformed frame instead of staying live forever", async () => {
         connectAndReceiveState();
         socket().receiveRaw("not-valid-json");
         flush();
 
+        expect(client.status()).toBe("reconnecting");
+
+        await vi.advanceTimersByTimeAsync(1400);
+        expect(TestSocket.instances).toHaveLength(2);
+        connectAndReceiveState();
         expect(client.status()).toBe("connected");
         expect(client.state()).toEqual(sampleState);
-
-        await vi.advanceTimersByTimeAsync(30_000);
-        expect(socket().sent).toHaveLength(2);
     });
 
     it("reconnects instead of freezing in error when malformed frame arrives before initial state", async () => {
@@ -171,6 +173,56 @@ describe("display client resilience", () => {
         socket().receiveRaw("not-valid-json");
         flush();
 
+        expect(client.status()).toBe("reconnecting");
+        await vi.advanceTimersByTimeAsync(1400);
+        expect(TestSocket.instances).toHaveLength(2);
+    });
+
+    it("exposes retry() that closes the current socket and reconnects immediately", () => {
+        connectAndReceiveState();
+        expect(typeof client.retry).toBe("function");
+        client.retry();
+        flush();
+        expect(TestSocket.instances).toHaveLength(2);
+        connectAndReceiveState();
+        expect(client.status()).toBe("connected");
+    });
+
+    it("reconnects immediately on wake when the socket is stale", async () => {
+        connectAndReceiveState();
+        await vi.advanceTimersByTimeAsync(61_000);
+        window.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(0);
+        flush();
+        expect(TestSocket.instances.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("swallows websocket constructor failures and retries", async () => {
+        class ThrowingSocket {
+            static OPEN = 1;
+            static CONNECTING = 0;
+            static CLOSED = 3;
+            constructor() {
+                throw new Error("constructor failed");
+            }
+        }
+        connectAndReceiveState();
+        vi.stubGlobal("WebSocket", ThrowingSocket);
+        expect(() => client.retry()).not.toThrow();
+        flush();
+        expect(client.status()).toBe("reconnecting");
+        vi.stubGlobal("WebSocket", TestSocket);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(TestSocket.instances.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("swallows send failures on open and reconnects", async () => {
+        const current = socket();
+        current.send = () => {
+            throw new DOMException("closed", "InvalidStateError");
+        };
+        expect(() => current.open()).not.toThrow();
+        flush();
         expect(client.status()).toBe("reconnecting");
         await vi.advanceTimersByTimeAsync(1400);
         expect(TestSocket.instances).toHaveLength(2);

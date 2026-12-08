@@ -21,6 +21,8 @@ import type {
     RoomClientPool,
 } from "./types";
 
+const devPersistenceEnabled = import.meta.env.DEV;
+
 const DEV_PLAYER_NAMES = [
     "Alice",
     "Bob",
@@ -61,7 +63,9 @@ export function createRoomClientPool(
 ): RoomClientPool {
     const browserPlayerId = getOrCreateBrowserPlayerId();
     const browserName = getCookie("playerName") ?? "";
-    const persisted = loadPersistedDevRoom(options.roomId);
+    const persisted = devPersistenceEnabled
+        ? loadPersistedDevRoom(options.roomId)
+        : null;
 
     const clientMap = new Map<string, RoomClient>();
     const autoConnectIds = new Set<string>([browserPlayerId]);
@@ -130,7 +134,9 @@ export function createRoomClientPool(
     });
 
     createEffect(buildPersistedState, (state) => {
-        savePersistedDevRoom(options.roomId, state);
+        if (devPersistenceEnabled) {
+            savePersistedDevRoom(options.roomId, state);
+        }
         options.onPersistedChange?.(state);
     });
 
@@ -220,7 +226,9 @@ export function createRoomClientPool(
                 }
             }
             setClientVersion((value) => value + 1);
-            clearPersistedDevRoom(options.roomId);
+            if (devPersistenceEnabled) {
+                clearPersistedDevRoom(options.roomId);
+            }
             setActivePlayerId(browserPlayerId);
         },
     };

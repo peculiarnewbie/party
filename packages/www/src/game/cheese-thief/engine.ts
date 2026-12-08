@@ -269,6 +269,12 @@ export function processAction(
                 message: "Only the host can start next round",
             };
         }
+        if (state.players.length < 2) {
+            return {
+                type: "error",
+                message: "Need at least 2 players to play again",
+            };
+        }
 
         const existingScores: Record<string, number> = {};
         for (const p of state.players) {
@@ -311,7 +317,9 @@ export function removePlayer(
     const { [playerId]: _obs, ...observations } = state.observations;
     state.observations = observations;
     const { [playerId]: _vote, ...votes } = state.votes;
-    state.votes = votes;
+    state.votes = Object.fromEntries(
+        Object.entries(votes).filter(([, targetId]) => targetId !== playerId),
+    );
 
     state.followerIds = state.followerIds.filter((id) => id !== playerId);
 

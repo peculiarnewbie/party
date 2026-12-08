@@ -477,15 +477,21 @@ describe("defineGame", () => {
             }),
         );
         adapter.processMessage(staleMsg, () => {}, sendTo);
-        expect(sent).toEqual([
-            {
-                playerId: "p1",
-                msg: {
-                    type: "counter:error",
-                    data: { message: "The turn has changed. Choose again." },
-                },
+        expect(sent).toHaveLength(2);
+        expect(sent[0]).toMatchObject({
+            playerId: "p1",
+            msg: {
+                type: "counter:state",
+                _v: 1,
             },
-        ]);
+        });
+        expect(sent[1]).toEqual({
+            playerId: "p1",
+            msg: {
+                type: "counter:error",
+                data: { message: "The turn has changed. Choose again." },
+            },
+        });
 
         // Matching expectedVersion succeeds and increments _v
         sent.length = 0;

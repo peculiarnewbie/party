@@ -26,6 +26,10 @@ export function createDisplayClient(roomId: Accessor<string>) {
     const decode = Schema.decodeUnknownOption(
         Schema.fromJsonString(displayMessageSchema),
     );
+    let retryCurrent: (() => void) | null = null;
+    const retry = () => {
+        retryCurrent?.();
+    };
 
     createEffect(roomId, (id) => {
         setState(null);
@@ -45,17 +49,25 @@ export function createDisplayClient(roomId: Accessor<string>) {
             clearInterval(heartbeat);
         };
 
-        const reconnect = (socket: WebSocket) => {
+        const reconnect = (socket: WebSocket, immediate = false) => {
             if (currentSocket !== socket) return;
             currentSocket = null;
             ready = false;
             clearTimers();
             if (!disposed) {
                 setStatus("reconnecting");
-                const delay = Math.min(1000 * 2 ** attempts++, 10_000);
-                retry = setTimeout(connect, delay + Math.random() * 300);
+                if (immediate) {
+                    retry = setTimeout(connect, 0);
+                } else {
+                    const delay = Math.min(1000 * 2 ** attempts++, 10_000);
+                    retry = setTimeout(connect, delay + Math.random() * 300);
+                }
             }
-            socket.close();
+            try {
+                socket.close();
+            } catch {
+                return;
+            }
         };
 
         const connect = () => {
@@ -78,7 +90,17 @@ export function createDisplayClient(roomId: Accessor<string>) {
             );
             url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
             url.searchParams.set("view", "display");
-            const socket = new WebSocket(url);
+            let socket: WebSocket;
+            try {
+                socket = new WebSocket(url);
+            } catch {
+                if (!disposed) {
+                    setStatus("reconnecting");
+                    const delay = Math.min(1000 * 2 ** attempts++, 10_000);
+                    retry = setTimeout(connect, delay + Math.random() * 300);
+                }
+                return;
+            }
             currentSocket = socket;
 
             watchdog = setTimeout(() => {
@@ -88,7 +110,12 @@ export function createDisplayClient(roomId: Accessor<string>) {
             socket.onopen = () => {
                 if (currentSocket !== socket || disposed) return;
                 lastReceived = Date.now();
-                socket.send('{"type":"room_ping"}');
+                try {
+                    socket.send('{"type":"room_ping"}');
+                } catch {
+                    reconnect(socket);
+                    return;
+                }
                 heartbeat = setInterval(() => {
                     if (
                         currentSocket !== socket ||
@@ -96,7 +123,13 @@ export function createDisplayClient(roomId: Accessor<string>) {
                     )
                         return;
                     if (Date.now() - lastReceived > 60_000) reconnect(socket);
-                    else socket.send('{"type":"room_ping"}');
+                    else {
+                        try {
+                            socket.send('{"type":"room_ping"}');
+                        } catch {
+                            reconnect(socket);
+                        }
+                    }
                 }, 30_000);
             };
 
@@ -107,9 +140,7 @@ export function createDisplayClient(roomId: Accessor<string>) {
 
                 const decoded = decode(event.data);
                 if (decoded._tag === "None") {
-                    if (state() === null) {
-                        reconnect(socket);
-                    }
+                    reconnect(socket);
                     return;
                 }
                 ready = true;
@@ -133,15 +164,40 @@ export function createDisplayClient(roomId: Accessor<string>) {
                 !currentSocket ||
                 currentSocket.readyState === WebSocket.CLOSED
             ) {
+                attempts = 0;
+                clearTimeout(retry);
                 connect();
             } else if (currentSocket.readyState === WebSocket.OPEN) {
                 if (Date.now() - lastReceived > 60_000) {
-                    reconnect(currentSocket);
+                    attempts = 0;
+                    reconnect(currentSocket, true);
                 } else {
-                    currentSocket.send('{"type":"room_ping"}');
+                    try {
+                        currentSocket.send('{"type":"room_ping"}');
+                    } catch {
+                        reconnect(currentSocket, true);
+                    }
                 }
             }
         };
+
+        const retryNow = () => {
+            if (disposed) return;
+            attempts = 0;
+            clearTimers();
+            const socket = currentSocket;
+            currentSocket = null;
+            ready = false;
+            if (socket) {
+                try {
+                    socket.close();
+                } catch {
+                    // ignore close errors on retry
+                }
+            }
+            connect();
+        };
+        retryCurrent = retryNow;
 
         if (typeof window !== "undefined") {
             window.addEventListener("online", wake);
@@ -151,6 +207,7 @@ export function createDisplayClient(roomId: Accessor<string>) {
         connect();
         return () => {
             disposed = true;
+            if (retryCurrent === retryNow) retryCurrent = null;
             clearTimers();
             if (typeof window !== "undefined") {
                 window.removeEventListener("online", wake);
@@ -158,9 +215,13 @@ export function createDisplayClient(roomId: Accessor<string>) {
             }
             const socket = currentSocket;
             currentSocket = null;
-            socket?.close();
+            try {
+                socket?.close();
+            } catch {
+                return;
+            }
         };
     });
 
-    return { state, status };
+    return { state, status, retry };
 }

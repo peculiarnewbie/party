@@ -207,7 +207,7 @@ describe("PokerRoom", () => {
         expect(getByTestId("poker-street").textContent).toBe("TURN");
     });
 
-    it("displays an action error when a poker:action_result side event has an error", () => {
+    it("displays an action error when a poker:error side event has an error", () => {
         const view = makeView({
             players: [makeSeat({ id: "p1", isActing: true })],
             actingPlayerId: "p1",
@@ -216,9 +216,9 @@ describe("PokerRoom", () => {
         const { getByText, connection } = renderRoom({ view, playerId: "p1" });
 
         connection.emit({
-            type: "poker:action_result",
-            data: { error: "Invalid action: you must call first" },
-        });
+            type: "poker:error",
+            data: { message: "Invalid action: you must call first" },
+        } as never);
         flush();
 
         expect(
@@ -287,5 +287,49 @@ describe("PokerRoom", () => {
         const { getByText } = renderRoom({ view });
         expect(getByText("Hand 1 started")).toBeInTheDocument();
         expect(getByText("Alice posts SB (5)")).toBeInTheDocument();
+    });
+
+    it("shows the winner's own pot hand label in the controller banner", () => {
+        const view = makeView({
+            street: "hand_over",
+            players: [
+                makeSeat({ id: "p1", name: "Alice", status: "active" }),
+                makeSeat({ id: "p2", name: "Bob", status: "active" }),
+            ],
+            eventLog: [
+                makeEvent({
+                    id: 3,
+                    type: "pot_awarded",
+                    message: "Alice won 100 with Flush",
+                    amount: 100,
+                    winnerIds: ["p1"],
+                    handLabel: "Flush",
+                    street: "hand_over",
+                }),
+                makeEvent({
+                    id: 2,
+                    type: "pot_awarded",
+                    message: "Bob won 200 with Straight",
+                    amount: 200,
+                    winnerIds: ["p2"],
+                    handLabel: "Straight",
+                    street: "hand_over",
+                }),
+                makeEvent({
+                    id: 1,
+                    type: "hand_started",
+                    message: "Hand 1 started",
+                }),
+            ],
+        });
+        const { getByTestId } = renderRoom({
+            view,
+            playerId: "p1",
+            initialLayout: "controller",
+        });
+        const banner = getByTestId("poker-phone-result");
+        expect(banner).toHaveTextContent("Flush");
+        expect(banner).not.toHaveTextContent("Straight");
+        expect(banner).toHaveTextContent("+100");
     });
 });

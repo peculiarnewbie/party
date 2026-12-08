@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, onCleanup } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import { TableButton } from "~/components/casino/table-button";
 import { TablePanel } from "~/components/casino/table-panel";
 import {
@@ -16,6 +16,7 @@ import type {
 import type { CockroachPokerTableView } from "~/game/cockroach-poker/table-view";
 import type { PartyLayout } from "~/components/party-layout-controls";
 import type { JSX } from "@solidjs/web";
+import { createActionLock } from "~/game/use-action-lock";
 
 interface CockroachPokerRoomProps {
     roomId: string;
@@ -38,7 +39,6 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
     const [selectedClaim, setSelectedClaim] = createSignal<CreatureType | null>(
         null,
     );
-    const [error, setError] = createSignal<string | null>(null);
     const controller = () => props.initialLayout === "controller";
     const peeked = () => view()?.offerChain?.peekedCard ?? null;
     const tableView = (): CockroachPokerTableView | null => {
@@ -81,24 +81,25 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
             setSelectedCard(null);
             setSelectedTarget(null);
             setSelectedClaim(null);
-            setError(null);
         },
     );
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "cockroach_poker:error")
-                setError(event.data.message);
-        }),
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
     );
     const send = (message: CockroachPokerClientOutgoing) => {
-        setError(null);
-        props.connection.send(message);
+        actionLock.run(() => props.connection.send(message));
     };
     const submit = () => {
         const current = view();
         const target = selectedTarget();
         const claim = selectedClaim();
         if (!current || !target || !claim) return;
+        const validIds =
+            current.phase === "offering"
+                ? current.validOfferTargets
+                : current.validPassTargets;
+        if (!validIds.includes(target)) return;
         if (current.phase === "offering") {
             const card = selectedCard();
             if (!card) return;
@@ -115,10 +116,6 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
             });
         }
     };
-    const canSubmit = () =>
-        !!selectedTarget() &&
-        !!selectedClaim() &&
-        (view()?.phase === "offering" ? !!selectedCard() : !!peeked());
     const targets = () => {
         const current = view();
         const ids =
@@ -129,6 +126,23 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
             current?.players.filter((player) => ids?.includes(player.id)) ?? []
         );
     };
+    const canSubmit = () =>
+        !!selectedTarget() &&
+        targets().some((player) => player.id === selectedTarget()) &&
+        !!selectedClaim() &&
+        (view()?.phase === "offering" ? !!selectedCard() : !!peeked());
+    createEffect(
+        () => {
+            const target = selectedTarget();
+            return target &&
+                !targets().some((player) => player.id === target)
+                ? target
+                : null;
+        },
+        (stale) => {
+            if (stale) setSelectedTarget(null);
+        },
+    );
     return (
         <div class="paper min-h-[calc(100dvh-52px)]">
             <main
@@ -176,7 +190,7 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
                                     <CockroachPokerStatus view={table()} />
                                 )}
                             </Show>
-                            <Show when={error()}>
+                            <Show when={props.connection.error()}>
                                 {(message) => (
                                     <p
                                         role="alert"
@@ -255,6 +269,7 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
                                                                 <div class="grid grid-cols-2 gap-3">
                                                                     <TableButton
                                                                         tone="teal"
+                                                                        disabled={actionLock.pending()}
                                                                         onClick={() =>
                                                                             send(
                                                                                 {
@@ -268,6 +283,7 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
                                                                     </TableButton>
                                                                     <TableButton
                                                                         tone="tomato"
+                                                                        disabled={actionLock.pending()}
                                                                         onClick={() =>
                                                                             send(
                                                                                 {
@@ -296,6 +312,7 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
                                                                     <div class="border-t-2 border-ink pt-4">
                                                                         <TableButton
                                                                             tone="cream"
+                                                                            disabled={actionLock.pending()}
                                                                             class="w-full"
                                                                             onClick={() =>
                                                                                 send(
@@ -464,7 +481,10 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
                                                 </fieldset>
                                                 <TableButton
                                                     tone="navy"
-                                                    disabled={!canSubmit()}
+                                                    disabled={
+                                                        !canSubmit() ||
+                                                        actionLock.pending()
+                                                    }
                                                     onClick={submit}
                                                     class="w-full"
                                                 >
@@ -509,16 +529,27 @@ export function CockroachPokerRoom(props: CockroachPokerRoomProps) {
                             <Show
                                 when={!controller()}
                                 fallback={
-                                    <details class="border-2 border-ink bg-paper p-3">
-                                        <summary class="cursor-pointer font-bebas text-xl tracking-wide">
-                                            Show collections
-                                        </summary>
-                                        <div class="mt-3">
-                                            <CockroachPokerBoard
-                                                view={current()}
-                                            />
-                                        </div>
-                                    </details>
+                                    <Show
+                                        when={
+                                            current().phase === "game_over"
+                                        }
+                                        fallback={
+                                            <details class="border-2 border-ink bg-paper p-3">
+                                                <summary class="cursor-pointer font-bebas text-xl tracking-wide">
+                                                    Show collections
+                                                </summary>
+                                                <div class="mt-3">
+                                                    <CockroachPokerBoard
+                                                        view={current()}
+                                                    />
+                                                </div>
+                                            </details>
+                                        }
+                                    >
+                                        <CockroachPokerBoard
+                                            view={current()}
+                                        />
+                                    </Show>
                                 }
                             >
                                 <CockroachPokerBoard view={current()} />

@@ -51,6 +51,16 @@ export function PartyDisplay(props: { roomId: string }) {
                               ? "Connecting…"
                               : "Reconnecting — waiting for live updates"}
                     </span>
+                    <Show when={client.status() !== "connected"}>
+                        <button
+                            type="button"
+                            data-testid="party-display-retry"
+                            onClick={() => client.retry()}
+                            class="border-2 border-[#1a1a1a] bg-[#f7f2de] px-3 pt-1.5 pb-1 font-bebas tracking-wider shadow-[3px_3px_0_#1a1a1a] transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#1a1a1a]"
+                        >
+                            Retry
+                        </button>
+                    </Show>
                     <button
                         type="button"
                         onClick={fullscreen}
@@ -127,28 +137,31 @@ export function PartyDisplay(props: { roomId: string }) {
                                                 {state().players.length}
                                             </h2>
                                             <div class="flex flex-wrap gap-4 max-w-3xl">
-                                                <For each={state().players}>
+                                                <For
+                                                    each={state().players}
+                                                    keyed={false}
+                                                >
                                                     {(player, index) => (
                                                         <span
                                                             class="flex items-center gap-3 border-2 border-[#1a1a1a] bg-[#f7f2de] pl-2 pr-5 py-2 text-2xl font-bebas tracking-wider shadow-[4px_4px_0_#1a1a1a] animate-stamp-in"
                                                             style={{
                                                                 "--stamp-rot":
                                                                     TILTS[
-                                                                        index() %
+                                                                        index %
                                                                             TILTS.length
                                                                     ],
                                                             }}
                                                         >
                                                             <PlayerAvatar
-                                                                id={player.id}
+                                                                id={player().id}
                                                                 name={
-                                                                    player.name
+                                                                    player().name
                                                                 }
-                                                                index={index()}
+                                                                index={index}
                                                                 class="w-10 h-10 text-xl"
                                                             />
                                                             <span class="pt-1">
-                                                                {player.name}
+                                                                {player().name}
                                                             </span>
                                                         </span>
                                                     )}

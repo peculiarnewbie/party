@@ -8,10 +8,18 @@ let context: AudioContext | null = null;
 let noise: AudioBuffer | null = null;
 let listening = false;
 
-const [muted, setMutedSignal] = createSignal(
-    typeof localStorage !== "undefined" &&
-        localStorage.getItem(MUTE_KEY) === "1",
-);
+function readInitialMuted(): boolean {
+    try {
+        return (
+            typeof localStorage !== "undefined" &&
+            localStorage.getItem(MUTE_KEY) === "1"
+        );
+    } catch {
+        return false;
+    }
+}
+
+const [muted, setMutedSignal] = createSignal(readInitialMuted());
 const [unlocked, setUnlocked] = createSignal(false);
 
 export { muted, unlocked };
@@ -31,14 +39,27 @@ export function unlockAudio() {
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
             .webkitAudioContext;
     if (!AudioCtor) return;
-    context ??= new AudioCtor();
-    if (context.state === "suspended") void context.resume();
-    if (!noise) {
-        noise = context.createBuffer(1, context.sampleRate * 0.4, context.sampleRate);
-        const data = noise.getChannelData(0);
-        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    }
-    setUnlocked(true);
+    try {
+        context ??= new AudioCtor();
+        if (!noise) {
+            noise = context.createBuffer(
+                1,
+                context.sampleRate * 0.4,
+                context.sampleRate,
+            );
+            const data = noise.getChannelData(0);
+            for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        }
+        if (context.state === "running") {
+            setUnlocked(true);
+            return;
+        }
+        void Promise.resolve(context.resume())
+            .then(() => {
+                if (context?.state === "running") setUnlocked(true);
+            })
+            .catch(() => {});
+    } catch {}
 }
 
 export function buzz(pattern: number[]) {
@@ -54,8 +75,8 @@ export function listenForAudioUnlock() {
     if (listening || typeof document === "undefined") return;
     listening = true;
     const unlock = () => unlockAudio();
-    document.addEventListener("pointerdown", unlock, { once: true });
-    document.addEventListener("keydown", unlock, { once: true });
+    document.addEventListener("pointerdown", unlock);
+    document.addEventListener("keydown", unlock);
 }
 
 function tone(

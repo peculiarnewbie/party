@@ -1,6 +1,6 @@
 import { DisconnectGraceSetting } from "./room-recovery";
 import type { PartyLayout } from "./party-layout-controls";
-import { Show, For, createSignal, createEffect, onSettled } from "solid-js";
+import { Show, For, createSignal, createEffect } from "solid-js";
 import type { Component } from "solid-js";
 import {
     GAME_RULES,
@@ -32,6 +32,9 @@ export const RoomLobby: Component<{
 }> = (props) => {
     const [isEditing, setIsEditing] = createSignal(false);
     let inputRef: HTMLInputElement | undefined;
+    let nameBeforeEdit: string | null = null;
+
+    const normalizedName = () => props.name.trim().slice(0, 40);
 
     const maxPlayersForGame = () =>
         Math.min(GAME_RULES[props.selectedGameType].maxPlayers ?? 20, 20);
@@ -69,9 +72,16 @@ export const RoomLobby: Component<{
         (typeof GAME_RULES)[GameType],
     ][];
 
-    onSettled(() => {
-        if (!props.isJoined) setIsEditing(true);
-    });
+    createEffect(
+        () => props.isJoined,
+        (joined, previous) => {
+            if (joined) {
+                setIsEditing(false);
+            } else if (previous === undefined || previous === true) {
+                setIsEditing(true);
+            }
+        },
+    );
 
     createEffect(isEditing, (editing) => {
         if (editing) {
@@ -80,14 +90,23 @@ export const RoomLobby: Component<{
     });
 
     const handleRenameClick = () => {
+        nameBeforeEdit = props.name;
         setIsEditing(true);
     };
 
     const handleSaveName = () => {
-        if (props.name) {
-            props.onJoin(props.name);
-            setIsEditing(false);
-        }
+        const nextName = normalizedName();
+        if (!nextName) return;
+        props.setName(nextName);
+        props.onJoin(nextName);
+        nameBeforeEdit = null;
+        if (props.isJoined) setIsEditing(false);
+    };
+
+    const handleCancelEdit = () => {
+        if (nameBeforeEdit !== null) props.setName(nameBeforeEdit);
+        nameBeforeEdit = null;
+        setIsEditing(false);
     };
 
     return (
@@ -132,6 +151,8 @@ export const RoomLobby: Component<{
                                 "cockroach_poker",
                                 "skull",
                                 "spicy",
+                                "yahtzee",
+                                "go_fish",
                             ].includes(props.selectedGameType)
                         }
                     >
@@ -192,12 +213,17 @@ export const RoomLobby: Component<{
                         data-testid="room-name-input"
                         ref={inputRef}
                         type="text"
+                        maxlength={40}
                         placeholder="YOUR NAME"
                         value={props.name}
-                        onInput={(e) => props.setName(e.currentTarget.value)}
+                        onInput={(e) =>
+                            props.setName(
+                                e.currentTarget.value.slice(0, 40),
+                            )
+                        }
                         disabled={!isEditing()}
                         onKeyDown={(e) => {
-                            if (e.key === "Enter" && props.name) {
+                            if (e.key === "Enter" && normalizedName()) {
                                 handleSaveName();
                             }
                         }}
@@ -209,10 +235,12 @@ export const RoomLobby: Component<{
                             <button
                                 data-testid="room-join-button"
                                 onClick={() => {
-                                    setIsEditing(false);
-                                    props.name && props.onJoin(props.name);
+                                    const nextName = normalizedName();
+                                    if (!nextName) return;
+                                    props.setName(nextName);
+                                    props.onJoin(nextName);
                                 }}
-                                disabled={!props.name}
+                                disabled={!normalizedName()}
                                 class="font-bebas text-[1.1rem] tracking-[.1em] bg-[#1a3a6e] text-[#ddd5c4] border-2 border-[#1a1a1a] px-6 py-3 cursor-pointer whitespace-nowrap shadow-[3px_3px_0_#1a1a1a] transition-all duration-[120ms] disabled:opacity-40 disabled:cursor-default disabled:shadow-none enabled:hover:-translate-x-0.5 enabled:hover:-translate-y-0.5 enabled:hover:shadow-[5px_5px_0_#1a1a1a]"
                             >
                                 Join →
@@ -234,7 +262,7 @@ export const RoomLobby: Component<{
                             <button
                                 data-testid="room-save-name-button"
                                 onClick={handleSaveName}
-                                disabled={!props.name}
+                                disabled={!normalizedName()}
                                 class="font-bebas text-[1.1rem] tracking-[.1em] bg-[#1a3a6e] text-[#ddd5c4] border-2 border-[#1a1a1a] px-6 py-3 cursor-pointer whitespace-nowrap shadow-[3px_3px_0_#1a1a1a] transition-all duration-[120ms] disabled:opacity-40 disabled:cursor-default disabled:shadow-none enabled:hover:-translate-x-0.5 enabled:hover:-translate-y-0.5 enabled:hover:shadow-[5px_5px_0_#1a1a1a]"
                             >
                                 Save
@@ -317,7 +345,7 @@ export const RoomLobby: Component<{
                         </For>
                         <Show when={props.players.length === 0}>
                             <div class="py-4 font-bebas text-[.85rem] tracking-[.12em] text-[#b8ae9e]">
-                                CONNECTING...
+                                NO PLAYERS YET
                             </div>
                         </Show>
                     </div>
@@ -341,7 +369,7 @@ export const RoomLobby: Component<{
                                     props.selectedGameType === gameType;
                                 const maxLabel =
                                     config.maxPlayers === null
-                                        ? "2+ PLAYERS"
+                                        ? `${config.minPlayers}+ PLAYERS`
                                         : `${config.minPlayers}-${config.maxPlayers} PLAYERS`;
 
                                 return (
@@ -383,27 +411,24 @@ export const RoomLobby: Component<{
 
                 {/* Actions */}
                 <div class="flex gap-3 flex-wrap">
-                    <Show
-                        when={!props.isJoined}
-                        fallback={
-                            <button
-                                data-testid="room-leave-button"
-                                onClick={() => {
-                                    props.onLeave();
-                                    setIsEditing(true);
-                                }}
-                                class="font-bebas text-[1.1rem] tracking-[.1em] bg-[#c9c0b0] text-[#5a5040] border-2 border-[#b8ae9e] px-6 py-3 cursor-pointer transition-all duration-[120ms] hover:bg-[#bfb5a4] hover:border-[#5a5040] hover:text-[#1a1a1a]"
-                            >
-                                Leave
-                            </button>
-                        }
-                    >
+                    <Show when={props.isJoined && isEditing()}>
                         <button
                             data-testid="room-cancel-button"
-                            onClick={props.onLeave}
+                            onClick={handleCancelEdit}
                             class="font-bebas text-[1.1rem] tracking-[.1em] bg-[#c9c0b0] text-[#5a5040] border-2 border-[#b8ae9e] px-6 py-3 cursor-pointer transition-all duration-[120ms] hover:bg-[#bfb5a4] hover:border-[#5a5040] hover:text-[#1a1a1a]"
                         >
                             Cancel
+                        </button>
+                    </Show>
+                    <Show when={props.isJoined}>
+                        <button
+                            data-testid="room-leave-button"
+                            onClick={() => {
+                                props.onLeave();
+                            }}
+                            class="font-bebas text-[1.1rem] tracking-[.1em] bg-[#c9c0b0] text-[#5a5040] border-2 border-[#b8ae9e] px-6 py-3 cursor-pointer transition-all duration-[120ms] hover:bg-[#bfb5a4] hover:border-[#5a5040] hover:text-[#1a1a1a]"
+                        >
+                            Leave
                         </button>
                     </Show>
                     <Show when={props.isHost}>

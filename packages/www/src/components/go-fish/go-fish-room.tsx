@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, onCleanup } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import { TableButton, TableLayout } from "~/components/casino";
 import { PlayerAvatar } from "~/components/casino/player-avatar";
 import { GoFishFelt } from "./go-fish-felt";
@@ -8,6 +8,7 @@ import { TurnActions } from "./turn-actions";
 import { FishArt, GoFishStatus } from "./go-fish-status";
 import type { Rank } from "~/assets/card-deck/types";
 import type { GoFishConnection } from "~/game/go-fish/connection";
+import { createActionLock } from "~/game/use-action-lock";
 import type { PartyLayout } from "~/components/party-layout-controls";
 
 export function GoFishRoom(props: {
@@ -23,10 +24,6 @@ export function GoFishRoom(props: {
     const phone = () => props.initialLayout === "controller";
     const [opponent, setOpponent] = createSignal<string | null>(null);
     const [rank, setRank] = createSignal<Rank | null>(null);
-    const [error, setError] = createSignal<string | null>(null);
-    createEffect(view, () => {
-        setError(null);
-    });
     const myTurn = () =>
         view()?.currentPlayerId === props.playerId && !view()?.gameOver;
     const canAsk = () => myTurn() && view()?.turnPhase === "awaiting_ask";
@@ -44,25 +41,37 @@ export function GoFishRoom(props: {
             `${view()?.currentPlayerId}:${view()?.turnPhase}:${view()?.gameOver}`,
         () => clear(),
     );
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (
-                (event.type === "go_fish:ask_result" ||
-                    event.type === "go_fish:draw_result") &&
-                "error" in event.data
-            ) {
-                setError(event.data.error);
-                clear();
-            }
-        }),
+    createEffect(
+        () => props.connection.error(),
+        (message) => {
+            if (message) clear();
+        },
+    );
+    createEffect(
+        () => {
+            const selected = opponent();
+            return selected &&
+                !opponents().some((player) => player.id === selected)
+                ? selected
+                : null;
+        },
+        (stale) => {
+            if (stale) setOpponent(null);
+        },
+    );
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
     );
     const ask = (targetId: string | null, selected: Rank | null) => {
         if (!canAsk() || !targetId || !selected) return;
-        props.connection.send({
-            type: "go_fish:ask",
-            data: { targetId, rank: selected },
+        actionLock.run(() => {
+            props.connection.send({
+                type: "go_fish:ask",
+                data: { targetId, rank: selected },
+            });
+            clear();
         });
-        clear();
     };
     const selectOpponent = (id: string) => {
         setOpponent(id);
@@ -99,11 +108,14 @@ export function GoFishRoom(props: {
                 <Show when={myTurn() && view()?.turnPhase === "go_fish"}>
                     <TableButton
                         tone="tomato"
+                        disabled={actionLock.pending()}
                         class="flex w-full items-center justify-center gap-3"
                         onClick={() =>
-                            props.connection.send({
-                                type: "go_fish:draw",
-                                data: {},
+                            actionLock.run(() => {
+                                props.connection.send({
+                                    type: "go_fish:draw",
+                                    data: {},
+                                });
                             })
                         }
                     >
@@ -132,11 +144,13 @@ export function GoFishRoom(props: {
                 <span
                     class={`font-bebas text-lg ${myTurn() ? "text-tomato" : "text-ink"}`}
                 >
-                    {view()?.gameOver
-                        ? "FINAL BOOKS"
-                        : myTurn()
-                          ? "YOUR TURN"
-                          : `${actor().toUpperCase()}'S TURN`}
+                    {!view()
+                        ? "LOADING…"
+                        : view()?.gameOver
+                          ? "FINAL BOOKS"
+                          : myTurn()
+                            ? "YOUR TURN"
+                            : `${actor().toUpperCase()}'S TURN`}
                 </span>
                 <Show
                     when={props.isHost && props.onEndGame && !view()?.gameOver}
@@ -149,7 +163,7 @@ export function GoFishRoom(props: {
                     </TableButton>
                 </Show>
             </header>
-            <Show when={error()}>
+            <Show when={props.connection.error()}>
                 {(message) => (
                     <p
                         role="alert"
@@ -160,9 +174,20 @@ export function GoFishRoom(props: {
                 )}
             </Show>
             <Show
-                when={!view()?.gameOver}
+                when={view() && !view()!.gameOver}
                 fallback={
-                    <section
+                    <Show
+                        when={view()?.gameOver}
+                        fallback={
+                            <p
+                                role="status"
+                                class="m-3 border-3 border-ink bg-cream p-4 text-center font-bebas text-xl shadow-ink"
+                            >
+                                LOADING…
+                            </p>
+                        }
+                    >
+                        <section
                         class="mx-auto my-4 w-[calc(100%-24px)] max-w-3xl border-3 border-ink bg-cream p-4 shadow-ink"
                         data-testid="go-fish-game-over"
                     >
@@ -218,7 +243,8 @@ export function GoFishRoom(props: {
                                 Back to Lobby
                             </TableButton>
                         </Show>
-                    </section>
+                        </section>
+                    </Show>
                 }
             >
                 <Show

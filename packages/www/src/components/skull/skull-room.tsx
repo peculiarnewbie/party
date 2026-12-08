@@ -1,11 +1,4 @@
-import {
-    createEffect,
-    createSignal,
-    untrack,
-    For,
-    onCleanup,
-    Show,
-} from "solid-js";
+import { createEffect, createSignal, untrack, For, Show } from "solid-js";
 import { SvgSkullDisc } from "~/assets/svg-skull-disc";
 import { TableButton } from "~/components/casino/table-button";
 import { TablePanel } from "~/components/casino/table-panel";
@@ -16,6 +9,7 @@ import type {
     SkullClientOutgoing,
 } from "~/game/skull/connection";
 import type { PartyLayout } from "~/components/party-layout-controls";
+import { createActionLock } from "~/game/use-action-lock";
 
 interface SkullRoomProps {
     roomId: string;
@@ -31,7 +25,6 @@ export function SkullRoom(props: SkullRoomProps) {
     const view = () => props.connection.view();
     const controller = () => props.initialLayout === "controller";
     const [bid, setBid] = createSignal(1);
-    const [error, setError] = createSignal<string | null>(null);
     const clamp = (value: number) =>
         Math.max(view()?.minBid ?? 1, Math.min(view()?.maxBid ?? 1, value));
     createEffect(
@@ -43,23 +36,31 @@ export function SkullRoom(props: SkullRoomProps) {
         ],
         () => {
             untrack(() => setBid((value) => clamp(value)));
-            setError(null);
         },
     );
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "skull:error") setError(event.data.message);
-        }),
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
     );
     const send = (message: SkullClientOutgoing) => {
-        setError(null);
-        props.connection.send(message);
+        actionLock.run(() => props.connection.send(message));
     };
     const palette = () =>
         skullPalette(
             props.playerId ?? "",
             view()?.players.findIndex(
                 (player) => player.id === props.playerId,
+            ) ?? 0,
+        );
+    const penaltyPlayerId = () => view()?.penaltyPlayerId ?? null;
+    const penaltyPlayerName = () =>
+        view()?.players.find((player) => player.id === penaltyPlayerId())
+            ?.name ?? "PLAYER";
+    const penaltyPalette = () =>
+        skullPalette(
+            penaltyPlayerId() ?? props.playerId ?? "",
+            view()?.players.findIndex(
+                (player) => player.id === penaltyPlayerId(),
             ) ?? 0,
         );
     return (
@@ -98,7 +99,7 @@ export function SkullRoom(props: SkullRoomProps) {
                             <SkullStatus
                                 view={skullTableViewFromPlayer(current())}
                             />
-                            <Show when={error()}>
+                            <Show when={props.connection.error()}>
                                 {(message) => (
                                     <p
                                         role="alert"
@@ -132,7 +133,8 @@ export function SkullRoom(props: SkullRoomProps) {
                                                             aria-label={`Play ${disc()}`}
                                                             disabled={
                                                                 !current()
-                                                                    .canPlayDisc
+                                                                    .canPlayDisc ||
+                                                                actionLock.pending()
                                                             }
                                                             onClick={() =>
                                                                 send({
@@ -264,6 +266,7 @@ export function SkullRoom(props: SkullRoomProps) {
                                                 <TableButton
                                                     class="w-full"
                                                     tone="navy"
+                                                    disabled={actionLock.pending()}
                                                     onClick={() =>
                                                         send({
                                                             type: current()
@@ -284,6 +287,7 @@ export function SkullRoom(props: SkullRoomProps) {
                                             <Show when={current().canPassBid}>
                                                 <TableButton
                                                     class="w-full"
+                                                    disabled={actionLock.pending()}
                                                     onClick={() =>
                                                         send({
                                                             type: "skull:pass_bid",
@@ -300,7 +304,8 @@ export function SkullRoom(props: SkullRoomProps) {
                                 <Show when={current().needsDiscardChoice}>
                                     <TablePanel>
                                         <h2 class="mb-3 font-bebas text-xl">
-                                            CHOOSE A DISC TO LOSE
+                                            {penaltyPlayerName().toUpperCase()}{" "}
+                                            LOSES A DISC — CHOOSE
                                         </h2>
                                         <div class="flex flex-wrap gap-3">
                                             <For
@@ -312,6 +317,7 @@ export function SkullRoom(props: SkullRoomProps) {
                                                 {(index) => (
                                                     <button
                                                         type="button"
+                                                        disabled={actionLock.pending()}
                                                         aria-label={`Lose disc ${index + 1}`}
                                                         onClick={() =>
                                                             send({
@@ -336,7 +342,7 @@ export function SkullRoom(props: SkullRoomProps) {
                                                                       "hidden")
                                                                     : "hidden"
                                                             }
-                                                            palette={palette()}
+                                                            palette={penaltyPalette()}
                                                             class="h-16 w-16"
                                                         />
                                                         <span class="font-bebas">
@@ -364,6 +370,7 @@ export function SkullRoom(props: SkullRoomProps) {
                                             >
                                                 {(player) => (
                                                     <TableButton
+                                                        disabled={actionLock.pending()}
                                                         onClick={() =>
                                                             send({
                                                                 type: "skull:choose_next_starter",
@@ -405,6 +412,7 @@ export function SkullRoom(props: SkullRoomProps) {
                                             {(player) => (
                                                 <button
                                                     type="button"
+                                                    disabled={actionLock.pending()}
                                                     aria-label={`Flip top disc: ${player.name}`}
                                                     onClick={() =>
                                                         send({
@@ -447,18 +455,31 @@ export function SkullRoom(props: SkullRoomProps) {
                             <Show
                                 when={!controller()}
                                 fallback={
-                                    <details class="border-2 border-ink bg-cream p-3">
-                                        <summary class="cursor-pointer font-bebas text-xl">
-                                            SHOW TABLE
-                                        </summary>
-                                        <div class="mt-3">
-                                            <SkullBoard
-                                                view={skullTableViewFromPlayer(
-                                                    current(),
-                                                )}
-                                            />
-                                        </div>
-                                    </details>
+                                    <Show
+                                        when={
+                                            current().phase === "game_over"
+                                        }
+                                        fallback={
+                                            <details class="border-2 border-ink bg-cream p-3">
+                                                <summary class="cursor-pointer font-bebas text-xl">
+                                                    SHOW TABLE
+                                                </summary>
+                                                <div class="mt-3">
+                                                    <SkullBoard
+                                                        view={skullTableViewFromPlayer(
+                                                            current(),
+                                                        )}
+                                                    />
+                                                </div>
+                                            </details>
+                                        }
+                                    >
+                                        <SkullBoard
+                                            view={skullTableViewFromPlayer(
+                                                current(),
+                                            )}
+                                        />
+                                    </Show>
                                 }
                             >
                                 <SkullBoard

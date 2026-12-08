@@ -49,20 +49,21 @@ function EditQuestion() {
                 <Loading fallback={<p>Loading...</p>}>
                     <Show
                         when={question()}
+                        keyed
                         fallback={<p>Question not found.</p>}
                     >
                         {(q) => (
                             <QuestionForm
                                 initial={{
-                                    type: q().type,
-                                    text: q().text,
+                                    type: q.type,
+                                    text: q.text,
                                     options:
-                                        q().options?.map((o) => ({
+                                        q.options?.map((o) => ({
                                             text: o.text,
                                             isCorrect: o.isCorrect,
                                         })) ?? [],
                                     acceptedAnswers:
-                                        q().acceptedAnswers?.map((a) => ({
+                                        q.acceptedAnswers?.map((a) => ({
                                             pattern: a.pattern,
                                             matchType: a.matchType,
                                             caseInsensitive: a.caseInsensitive,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endGameByHost, getAllowedDeclarations, initGame, processAction } from "./engine";
+import { endGameByHost, getAllowedDeclarations, initGame, processAction, removePlayer } from "./engine";
 import type { SpicyState } from "./types";
 
 const noShuffle = <T>(items: T[]) => [...items];
@@ -179,6 +179,86 @@ describe("trophies and ending", () => {
         expect(result.type).toBe("ok");
         expect(state.phase).toBe("game_over");
         expect(state.endReason).toBe("worlds_end");
+    });
+
+    it("resolves a pending last card when the final non-confirmer leaves", () => {
+        const fourPlayers = [...players, { id: "p4", name: "D" }];
+        const state = initGame(fourPlayers, {
+            shuffleFn: noShuffle,
+            worldEndIndex: 100,
+        });
+        state.players[0].hand = [
+            { id: "last", kind: "standard", number: 2, spice: "chili" },
+        ];
+
+        processAction(state, {
+            type: "play_card",
+            playerId: "p1",
+            cardId: "last",
+            declaredNumber: 2,
+            declaredSpice: "chili",
+        });
+        expect(state.phase).toBe("last_card_window");
+
+        processAction(state, { type: "confirm_last_card", playerId: "p2" });
+        processAction(state, { type: "confirm_last_card", playerId: "p3" });
+
+        const result = removePlayer(state, "p4");
+
+        expect(result).toMatchObject({ type: "trophy_awarded", playerId: "p1" });
+        expect(state.players.find((p) => p.id === "p1")?.trophies).toBe(1);
+        expect(state.phase).toBe("playing");
+        expect(state.pendingLastCardPlayerId).toBeNull();
+        expect(state.safePassPlayerIds).toEqual([]);
+    });
+
+    it("ends with not_enough_players when leaving drops below minimum players during last_card_window", () => {
+        const state = getState();
+        state.players[0].hand = [
+            { id: "last", kind: "standard", number: 2, spice: "chili" },
+        ];
+
+        processAction(state, {
+            type: "play_card",
+            playerId: "p1",
+            cardId: "last",
+            declaredNumber: 2,
+            declaredSpice: "chili",
+        });
+        processAction(state, { type: "confirm_last_card", playerId: "p2" });
+
+        const result = removePlayer(state, "p3");
+
+        expect(result).toMatchObject({ type: "game_over", reason: "not_enough_players" });
+        expect(state.phase).toBe("game_over");
+        expect(state.endReason).toBe("not_enough_players");
+    });
+
+    it("keeps a pending last card open when a non-confirmer leaves early", () => {
+        const fourPlayers = [...players, { id: "p4", name: "D" }];
+        const state = initGame(fourPlayers, {
+            shuffleFn: noShuffle,
+            worldEndIndex: 100,
+        });
+        state.players[0].hand = [
+            { id: "last", kind: "standard", number: 2, spice: "chili" },
+        ];
+
+        processAction(state, {
+            type: "play_card",
+            playerId: "p1",
+            cardId: "last",
+            declaredNumber: 2,
+            declaredSpice: "chili",
+        });
+        processAction(state, { type: "confirm_last_card", playerId: "p2" });
+
+        removePlayer(state, "p4");
+
+        expect(state.phase).toBe("last_card_window");
+        expect(state.pendingLastCardPlayerId).toBe("p1");
+        expect(state.players.find((p) => p.id === "p1")?.trophies).toBe(0);
+        expect(state.safePassPlayerIds).toEqual(["p2"]);
     });
 
     it("can be ended by the host and still calculates scores", () => {

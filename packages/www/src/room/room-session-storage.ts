@@ -26,3 +26,10 @@ export function saveRoomSessionToken(
         window.localStorage.setItem(key(roomId, playerId), token);
     } catch {}
 }
+
+export function clearRoomSessionToken(roomId: string, playerId: string): void {
+    if (typeof window === "undefined") return;
+    try {
+        window.localStorage.removeItem(key(roomId, playerId));
+    } catch {}
+}

@@ -279,4 +279,39 @@ describe("PerudoRoom", () => {
             getByTestId("display-seat-p2").querySelectorAll('[role="img"]'),
         ).toHaveLength(2);
     });
+
+    it("shows the eliminated loser's revealed die at game over", () => {
+        const view = makeView({
+            phase: "game_over",
+            winners: ["p2"],
+            lastChallengeResult: makeChallengeResult({
+                loserId: "p1",
+                loserNewCount: 0,
+                palificoRound: false,
+                revealedDiceByPlayer: { p1: [2], p2: [6, 6, 6] },
+            }),
+            players: [
+                makePlayerInfo({
+                    id: "p1",
+                    name: "Alice",
+                    diceCount: 0,
+                    eliminated: true,
+                    dice: [2],
+                }),
+                makePlayerInfo({
+                    id: "p2",
+                    name: "Bob",
+                    diceCount: 3,
+                    dice: [6, 6, 6],
+                }),
+            ],
+        });
+        const { getByTestId } = renderRoom({ view });
+        const seat = getByTestId("display-seat-p1");
+        expect(seat).toHaveAttribute("data-visible-dice-count", "1");
+        expect(seat.querySelectorAll('[role="img"]')).toHaveLength(1);
+        expect(
+            getByTestId("display-seat-p2").querySelectorAll('[role="img"]'),
+        ).toHaveLength(3);
+    });
 });

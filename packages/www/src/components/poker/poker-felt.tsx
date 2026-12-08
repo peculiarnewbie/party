@@ -329,6 +329,51 @@ export function PokerFelt(props: {
                         player().status === "folded" ||
                         player().status === "busted";
                     const cardsBelow = () => point().y < 35;
+                    const badge = (): {
+                        label: string;
+                        cls: string;
+                        key: string;
+                    } | null =>
+                        won() > 0
+                            ? {
+                                  label: `Wins ${won()}`,
+                                  cls: "bg-[#c0261a] text-[#f7f2de]",
+                                  key: "won",
+                              }
+                            : !player().connected
+                              ? {
+                                    label: "Offline",
+                                    cls: "bg-[#9a9080] text-[#f7f2de]",
+                                    key: "offline",
+                                }
+                              : player().status === "all_in"
+                                ? {
+                                      label: "All-in",
+                                      cls: "bg-[#c0261a] text-[#f7f2de]",
+                                      key: "all_in",
+                                  }
+                                : player().status === "busted"
+                                  ? {
+                                        label: "Busted",
+                                        cls: "bg-[#1a1a1a] text-[#f7f2de]",
+                                        key: "busted",
+                                    }
+                                  : action()
+                                    ? {
+                                          label: action()!.label,
+                                          cls: ACTION_TONES[action()!.tone],
+                                          key: `a-${action()!.id}`,
+                                      }
+                                    : player().isActing
+                                      ? {
+                                            label: "Thinking…",
+                                            cls: "bg-[#f7f2de] text-[#1a1a1a]",
+                                            key: "thinking",
+                                        }
+                                      : null;
+                    const badgeKey = () => badge()?.key ?? null;
+                    const badgeLabel = () => badge()?.label ?? "";
+                    const badgeCls = () => badge()?.cls ?? "";
                     return (
                         <>
                             <Show when={player().isDealer}>
@@ -506,65 +551,18 @@ export function PokerFelt(props: {
                                         </Show>
                                     </div>
 
-                                    <Show
-                                        when={
-                                            won() > 0
-                                                ? {
-                                                      label: `Wins ${won()}`,
-                                                      cls: "bg-[#c0261a] text-[#f7f2de]",
-                                                      key: `won-${won()}`,
-                                                  }
-                                                : !player().connected
-                                                  ? {
-                                                        label: "Offline",
-                                                        cls: "bg-[#9a9080] text-[#f7f2de]",
-                                                        key: "offline",
-                                                    }
-                                                  : player().status === "all_in"
-                                                    ? {
-                                                          label: "All-in",
-                                                          cls: "bg-[#c0261a] text-[#f7f2de]",
-                                                          key: "all_in",
-                                                      }
-                                                    : player().status ===
-                                                        "busted"
-                                                      ? {
-                                                            label: "Busted",
-                                                            cls: "bg-[#1a1a1a] text-[#f7f2de]",
-                                                            key: "busted",
-                                                        }
-                                                      : action()
-                                                        ? {
-                                                              label: action()!
-                                                                  .label,
-                                                              cls: ACTION_TONES[
-                                                                  action()!.tone
-                                                              ],
-                                                              key: `a-${action()!.id}`,
-                                                          }
-                                                        : player().isActing
-                                                          ? {
-                                                                label: "Thinking…",
-                                                                cls: "bg-[#f7f2de] text-[#1a1a1a]",
-                                                                key: "thinking",
-                                                            }
-                                                          : null
-                                        }
-                                        keyed
-                                    >
-                                        {(badge) => (
-                                            <span
-                                                class={`absolute left-1/2 ${cardsBelow() ? "-top-[calc(var(--u)*2.9)]" : "-bottom-[calc(var(--u)*2.1)]"} -translate-x-1/2 whitespace-nowrap rounded-[calc(var(--u)*0.35)] border-[length:calc(var(--u)*0.2)] border-[#1a1a1a] px-[calc(var(--u)*0.9)] pt-[calc(var(--u)*0.3)] pb-[calc(var(--u)*0.05)] font-bebas tracking-wider text-[calc(var(--u)*1.45)] leading-snug shadow-[calc(var(--u)*0.25)_calc(var(--u)*0.25)_0_#1a1a1a] animate-stamp-in ${badge.cls}`}
-                                                style={{
-                                                    "--stamp-rot":
-                                                        index % 2 === 0
-                                                            ? "-4deg"
-                                                            : "3deg",
-                                                }}
-                                            >
-                                                {badge.label}
-                                            </span>
-                                        )}
+                                    <Show when={badgeKey()} keyed>
+                                        <span
+                                            class={`absolute left-1/2 ${cardsBelow() ? "-top-[calc(var(--u)*2.9)]" : "-bottom-[calc(var(--u)*2.1)]"} -translate-x-1/2 whitespace-nowrap rounded-[calc(var(--u)*0.35)] border-[length:calc(var(--u)*0.2)] border-[#1a1a1a] px-[calc(var(--u)*0.9)] pt-[calc(var(--u)*0.3)] pb-[calc(var(--u)*0.05)] font-bebas tracking-wider text-[calc(var(--u)*1.45)] leading-snug shadow-[calc(var(--u)*0.25)_calc(var(--u)*0.25)_0_#1a1a1a] animate-stamp-in ${badgeCls()}`}
+                                            style={{
+                                                "--stamp-rot":
+                                                    index % 2 === 0
+                                                        ? "-4deg"
+                                                        : "3deg",
+                                            }}
+                                        >
+                                            {badgeLabel()}
+                                        </span>
                                     </Show>
                                 </TableNameplate>
                             </div>

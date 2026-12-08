@@ -193,7 +193,7 @@ describe("Game Logic", () => {
             },
         );
 
-        it.each(["", "x".repeat(41)])(
+        it.each(["", "   ", "\t\n ", "x".repeat(41)])(
             "rejects invalid joined player name %j",
             async (playerName) => {
                 await expect(

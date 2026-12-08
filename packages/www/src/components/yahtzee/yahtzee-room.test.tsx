@@ -282,6 +282,16 @@ describe("YahtzeeRoom", () => {
             type: "yahtzee:claim",
             data: { category: "chance", claimedDice: [3, 3, 4, 5, 6] },
         });
+        connection.setView(
+            makeView({
+                mode: "lying",
+                phase: "mid_turn",
+                canClaim: true,
+                canScore: false,
+                dice: [2, 3, 4, 5, 6],
+            }),
+        );
+        flush();
         fireEvent.click(getByRole("button", { name: "USE REAL ROLL" }));
         flush();
         fireEvent.click(getByRole("button", { name: /SEND CLAIM/ }));

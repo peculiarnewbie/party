@@ -67,10 +67,24 @@ function assertPrivacyAndActions(state: PerudoState): void {
                 state.currentBid !== null,
         );
 
+        const revealedPhase =
+            state.phase === "revealing" || state.phase === "game_over";
+        const snapshot = revealedPhase
+            ? state.lastChallengeResult?.revealedDiceByPlayer
+            : undefined;
         for (const player of view.players) {
-            if (player.eliminated) {
+            if (snapshot?.[player.id] !== undefined) {
+                expect(player.dice).toEqual(snapshot[player.id]);
+            } else if (
+                revealedPhase &&
+                state.lastChallengeResult !== null
+            ) {
+                expect(player.dice).toEqual(
+                    state.players.find((entry) => entry.id === player.id)?.dice,
+                );
+            } else if (player.eliminated) {
                 expect(player.dice).toBeNull();
-            } else if (player.id === viewer.id || state.phase === "revealing") {
+            } else if (player.id === viewer.id) {
                 expect(player.dice).toEqual(
                     state.players.find((entry) => entry.id === player.id)?.dice,
                 );

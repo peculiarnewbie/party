@@ -36,8 +36,8 @@ export function SkullStatus(props: {
     };
     const actorId = () =>
         props.view.winnerId ??
-        props.view.pendingNextStarterChooserId ??
         props.view.penaltyChooserId ??
+        props.view.pendingNextStarterChooserId ??
         props.view.attempt?.challengerId ??
         props.view.currentPlayerId;
     const actor = () =>
@@ -191,7 +191,7 @@ export function SkullBoard(props: {
             <For each={props.view.players}>
                 {(player, index) => (
                     <div
-                        class={`min-w-0 border-3 border-ink p-3 shadow-ink ${player.eliminated ? "bg-kraft opacity-60" : player.isCurrentPlayer ? "bg-sun" : "bg-cream"}`}
+                        class={`min-w-0 border-3 border-ink p-3 shadow-ink ${player.eliminated ? "bg-kraft opacity-60" : props.view.phase === "penalty" ? (props.view.penaltyChooserId === player.id ? "bg-sun" : "bg-cream") : player.isCurrentPlayer ? "bg-sun" : "bg-cream"}`}
                     >
                         <div class="flex items-center gap-3">
                             <PlayerAvatar

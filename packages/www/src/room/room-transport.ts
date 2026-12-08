@@ -110,20 +110,28 @@ export function createWebSocketRoomTransport(
 
     const buildWsUrl = () => {
         const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-        return `${protocol}//${window.location.host}/api/room/${options.roomId}`;
+        return `${protocol}//${window.location.host}/api/room/${encodeURIComponent(options.roomId)}`;
     };
 
-    const reconnect = (socket: WebSocket) => {
+    const reconnect = (socket: WebSocket, immediate = false) => {
         if (ws !== socket) return;
         ws = null;
         ready = false;
         clearTimers();
         if (!disposed && !stopped) {
             setStatus("reconnecting");
-            const delay = Math.min(1000 * 2 ** attempts++, 10_000);
-            retry = setTimeout(connect, delay + Math.random() * 300);
+            if (immediate) {
+                retry = setTimeout(connect, 0);
+            } else {
+                const delay = Math.min(1000 * 2 ** attempts++, 10_000);
+                retry = setTimeout(connect, delay + Math.random() * 300);
+            }
         }
-        socket.close();
+        try {
+            socket.close();
+        } catch {
+            return;
+        }
     };
 
     const connect = () => {
@@ -140,7 +148,17 @@ export function createWebSocketRoomTransport(
         clearTimers();
         ready = false;
         setStatus(attempts > 0 ? "reconnecting" : "connecting");
-        const socket = new WebSocket(buildWsUrl());
+        let socket: WebSocket;
+        try {
+            socket = new WebSocket(buildWsUrl());
+        } catch {
+            if (!disposed && !stopped) {
+                setStatus("reconnecting");
+                const delay = Math.min(1000 * 2 ** attempts++, 10_000);
+                retry = setTimeout(connect, delay + Math.random() * 300);
+            }
+            return;
+        }
         ws = socket;
         watchdog = setTimeout(() => {
             if (ws === socket && !ready) reconnect(socket);
@@ -149,12 +167,23 @@ export function createWebSocketRoomTransport(
         socket.onopen = () => {
             if (ws !== socket || stopped || disposed) return;
             lastReceived = Date.now();
-            socket.send('{"type":"room_ping"}');
+            try {
+                socket.send('{"type":"room_ping"}');
+            } catch {
+                reconnect(socket);
+                return;
+            }
             heartbeat = setInterval(() => {
                 if (ws !== socket || socket.readyState !== WebSocket.OPEN)
                     return;
                 if (Date.now() - lastReceived > 60_000) reconnect(socket);
-                else socket.send('{"type":"room_ping"}');
+                else {
+                    try {
+                        socket.send('{"type":"room_ping"}');
+                    } catch {
+                        reconnect(socket);
+                    }
+                }
             }, 30_000);
             const identify = {
                 playerId: options.playerId,
@@ -164,7 +193,12 @@ export function createWebSocketRoomTransport(
                 data: {},
             };
             const payload = JSON.stringify(identify);
-            socket.send(payload);
+            try {
+                socket.send(payload);
+            } catch {
+                reconnect(socket);
+                return;
+            }
             if (import.meta.env.DEV) {
                 appendLog({
                     direction: "out",
@@ -207,7 +241,11 @@ export function createWebSocketRoomTransport(
                 stopped = true;
                 clearTimers();
                 setStatus("session_expired");
-                socket.close();
+                try {
+                    socket.close();
+                } catch {
+                    // ignore close errors
+                }
             }
             if (import.meta.env.DEV) {
                 appendLog({
@@ -235,17 +273,31 @@ export function createWebSocketRoomTransport(
         clearTimers();
         const socket = ws;
         ws = null;
-        socket?.close();
+        try {
+            socket?.close();
+        } catch {
+            // ignore close errors on disconnect
+        }
         setStatus("disconnected");
     };
 
     const wake = () => {
         if (disposed || stopped || document.visibilityState === "hidden")
             return;
-        if (!ws || ws.readyState === WebSocket.CLOSED) connect();
-        else if (ws.readyState === WebSocket.OPEN) {
-            if (Date.now() - lastReceived > 60_000) reconnect(ws);
-            else ws.send('{"type":"room_ping"}');
+        if (!ws || ws.readyState === WebSocket.CLOSED) {
+            attempts = 0;
+            connect();
+        } else if (ws.readyState === WebSocket.OPEN) {
+            if (Date.now() - lastReceived > 60_000) {
+                attempts = 0;
+                reconnect(ws, true);
+            } else {
+                try {
+                    ws.send('{"type":"room_ping"}');
+                } catch {
+                    reconnect(ws, true);
+                }
+            }
         }
     };
     if (typeof window !== "undefined") {
@@ -257,7 +309,13 @@ export function createWebSocketRoomTransport(
         if (!ready || !ws || ws.readyState !== WebSocket.OPEN) return;
         const authenticatedMessage = withSessionToken(message);
         const payload = JSON.stringify(authenticatedMessage);
-        ws.send(payload);
+        const currentSocket = ws;
+        try {
+            currentSocket.send(payload);
+        } catch {
+            reconnect(currentSocket);
+            return;
+        }
         if (import.meta.env.DEV) {
             const type =
                 typeof authenticatedMessage === "object" &&
@@ -309,7 +367,10 @@ export function createWebSocketRoomTransport(
     };
 
     if (options.autoConnect !== false && typeof window !== "undefined") {
-        queueMicrotask(connect);
+        queueMicrotask(() => {
+            if (disposed || stopped) return;
+            connect();
+        });
     }
 
     return {
@@ -350,16 +411,23 @@ export function wrapWebSocketAsTransport(ws: WebSocket): RoomTransport {
         }
     };
 
+    const onOpen = () => setStatus("connected");
+    const onClose = () => setStatus("disconnected");
+    const onError = () => setStatus("error");
     ws.addEventListener("message", handler);
-    ws.addEventListener("open", () => setStatus("connected"));
-    ws.addEventListener("close", () => setStatus("disconnected"));
-    ws.addEventListener("error", () => setStatus("error"));
+    ws.addEventListener("open", onOpen);
+    ws.addEventListener("close", onClose);
+    ws.addEventListener("error", onError);
 
     return {
         status,
         send: (message) => {
             if (ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify(message));
+                try {
+                    ws.send(JSON.stringify(message));
+                } catch {
+                    setStatus("error");
+                }
             }
         },
         subscribe: (sub) => {
@@ -379,11 +447,20 @@ export function wrapWebSocketAsTransport(ws: WebSocket): RoomTransport {
             }
         },
         connect: () => {},
-        disconnect: () => ws.close(),
+        disconnect: () => {
+            try {
+                ws.close();
+            } catch {
+                return;
+            }
+        },
         setPlayerName: () => {},
         setSessionToken: () => {},
         dispose: () => {
             ws.removeEventListener("message", handler);
+            ws.removeEventListener("open", onOpen);
+            ws.removeEventListener("close", onClose);
+            ws.removeEventListener("error", onError);
             subscribers.clear();
             latestByType.clear();
         },

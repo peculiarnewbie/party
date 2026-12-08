@@ -17,9 +17,17 @@ export function AnimatedNumber(props: {
             cancelAnimationFrame(frame);
             const from = current;
             if (from === target) return;
+            if (!Number.isFinite(duration) || duration <= 0) {
+                current = target;
+                setDisplay(target);
+                return;
+            }
             const start = performance.now();
             const step = (now: number) => {
-                const progress = Math.min(1, (now - start) / duration);
+                const progress = Math.max(
+                    0,
+                    Math.min(1, (now - start) / duration),
+                );
                 const eased = 1 - Math.pow(1 - progress, 3);
                 current = Math.round(from + (target - from) * eased);
                 setDisplay(current);

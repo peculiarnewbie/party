@@ -28,11 +28,18 @@ export const quizModule = defineGame({
             },
         },
     }),
-    playerView: (state, playerId) => ({
-        players: state.players.map(({ id, name }) => ({ id, name })),
-        answers: { ...state.answers },
-        myAnswer: state.answers[playerId] ?? null,
-    }),
+    playerView: (state, playerId, _publicView, ctx) => {
+        const myAnswer = state.answers[playerId] ?? null;
+        return {
+            players: state.players.map(({ id, name }) => ({ id, name })),
+            answers: ctx.isHost
+                ? { ...state.answers }
+                : myAnswer !== null
+                  ? { [playerId]: myAnswer }
+                  : {},
+            myAnswer,
+        };
+    },
     onPlayerLeave: (state, playerId) => {
         const { [playerId]: _removed, ...remainingAnswers } = state.answers;
         return {

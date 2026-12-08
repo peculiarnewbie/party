@@ -238,4 +238,224 @@ describe("BlackjackRoom", () => {
         flush();
         expect(onReturnToLobby).toHaveBeenCalledTimes(1);
     });
+
+    it("announces a win once when transitioning into settled", () => {
+        const playing = makeView({
+            phase: "playing",
+            needsBet: false,
+            roundNumber: 2,
+        });
+        const { getByText, queryByText, connection } = renderRoom({
+            view: playing,
+        });
+        const settled = makeView({
+            phase: "settled",
+            needsBet: false,
+            roundNumber: 2,
+            results: [
+                {
+                    playerId: "p1",
+                    playerName: "Alice",
+                    hands: [
+                        {
+                            handIndex: 0,
+                            bet: 50,
+                            payout: 100,
+                            outcome: "win",
+                        },
+                    ],
+                    insurancePayout: 0,
+                    netChips: 50,
+                },
+            ],
+        });
+        connection.setView(settled);
+        flush();
+        const banner = getByText(/YOU WON 50 CHIPS!/i);
+        expect(banner).toBeInTheDocument();
+
+        connection.setView({ ...settled, shoeCount: 199 });
+        flush();
+        expect(getByText(/YOU WON 50 CHIPS!/i)).toBe(banner);
+        expect(queryByText(/YOU WON 50 CHIPS!/i)).not.toBeNull();
+    });
+
+    it("announces blackjack when a settled hand is blackjack", () => {
+        const { getByText, connection } = renderRoom({
+            view: makeView({
+                phase: "playing",
+                needsBet: false,
+                roundNumber: 3,
+            }),
+        });
+        connection.setView(
+            makeView({
+                phase: "settled",
+                needsBet: false,
+                roundNumber: 3,
+                results: [
+                    {
+                        playerId: "p1",
+                        playerName: "Alice",
+                        hands: [
+                            {
+                                handIndex: 0,
+                                bet: 50,
+                                payout: 125,
+                                outcome: "blackjack",
+                            },
+                        ],
+                        insurancePayout: 0,
+                        netChips: 75,
+                    },
+                ],
+            }),
+        );
+        flush();
+        expect(getByText(/BLACKJACK! YOU WON 75 CHIPS!/i)).toBeInTheDocument();
+    });
+
+    it("announces a loss and a push from settled outcomes", () => {
+        const loss = renderRoom({
+            view: makeView({
+                phase: "playing",
+                needsBet: false,
+                roundNumber: 4,
+            }),
+        });
+        loss.connection.setView(
+            makeView({
+                phase: "settled",
+                needsBet: false,
+                roundNumber: 4,
+                results: [
+                    {
+                        playerId: "p1",
+                        playerName: "Alice",
+                        hands: [
+                            {
+                                handIndex: 0,
+                                bet: 50,
+                                payout: 0,
+                                outcome: "lose",
+                            },
+                        ],
+                        insurancePayout: 0,
+                        netChips: -50,
+                    },
+                ],
+            }),
+        );
+        flush();
+        expect(
+            loss.getByText(/YOU LOST 50 CHIPS/i),
+        ).toBeInTheDocument();
+        loss.unmount();
+
+        const push = renderRoom({
+            view: makeView({
+                phase: "playing",
+                needsBet: false,
+                roundNumber: 5,
+            }),
+        });
+        push.connection.setView(
+            makeView({
+                phase: "settled",
+                needsBet: false,
+                roundNumber: 5,
+                results: [
+                    {
+                        playerId: "p1",
+                        playerName: "Alice",
+                        hands: [
+                            {
+                                handIndex: 0,
+                                bet: 50,
+                                payout: 50,
+                                outcome: "push",
+                            },
+                        ],
+                        insurancePayout: 0,
+                        netChips: 0,
+                    },
+                ],
+            }),
+        );
+        flush();
+        expect(
+            push.getByText(/PUSH - CHIPS RETURNED/i),
+        ).toBeInTheDocument();
+    });
+
+    it("does not announce settlement when first mounted already settled", () => {
+        const view = makeView({
+            phase: "settled",
+            needsBet: false,
+            roundNumber: 6,
+            results: [
+                {
+                    playerId: "p1",
+                    playerName: "Alice",
+                    hands: [
+                        {
+                            handIndex: 0,
+                            bet: 50,
+                            payout: 100,
+                            outcome: "win",
+                        },
+                    ],
+                    insurancePayout: 0,
+                    netChips: 50,
+                },
+            ],
+        });
+        const { queryByText } = renderRoom({ view });
+        expect(queryByText(/YOU WON 50 CHIPS!/i)).toBeNull();
+    });
+
+    it("locks HIT and STAND after the first click until the view changes", () => {
+        const view = makeView({
+            phase: "playing",
+            isMyTurn: true,
+            canHit: true,
+            canStand: true,
+            needsBet: false,
+            currentPlayerIndex: 0,
+            dealer: makeDealer({
+                cards: [makeCard(5, "diamond"), "hidden"],
+                value: null,
+                upCardValue: 5,
+            }),
+            players: [
+                makePlayerInfo({
+                    id: "p1",
+                    name: "Alice",
+                    hands: [makeHand()],
+                    bet: 50,
+                }),
+            ],
+        });
+        const { getByRole, connection } = renderRoom({ view });
+
+        fireEvent.click(getByRole("button", { name: /^hit$/i }));
+        flush();
+        expect(getByRole("button", { name: /^hit$/i })).toBeDisabled();
+        fireEvent.click(getByRole("button", { name: /^hit$/i }));
+        fireEvent.click(getByRole("button", { name: /^stand$/i }));
+        flush();
+        expect(connection.sentMessages).toEqual([
+            { type: "blackjack:hit", data: {} },
+        ]);
+
+        connection.setView({ ...view, shoeCount: 199 });
+        flush();
+        expect(getByRole("button", { name: /^hit$/i })).not.toBeDisabled();
+        fireEvent.click(getByRole("button", { name: /^stand$/i }));
+        flush();
+        expect(connection.sentMessages).toEqual([
+            { type: "blackjack:hit", data: {} },
+            { type: "blackjack:stand", data: {} },
+        ]);
+    });
 });

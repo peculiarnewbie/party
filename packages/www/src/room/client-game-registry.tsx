@@ -235,6 +235,7 @@ const LazySixNimmtGame: Component<ClientGameRoomProps> = lazy(async () => {
                         );
                     return (
                         <SixNimmtRoom
+                            onEndGame={props.onEndGame}
                             onReturnToLobby={props.onReturnToLobby}
                             connection={connection}
                             playerId={props.playerId}
@@ -322,6 +323,8 @@ const LazyQuizGame: Component<ClientGameRoomProps> = lazy(async () => {
                             playerId={props.playerId}
                             isHost={props.isHost}
                             connection={connection}
+                            onEndGame={props.onEndGame}
+                            onReturnToLobby={props.onReturnToLobby}
                         />
                     );
                 }}

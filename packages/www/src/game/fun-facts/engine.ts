@@ -255,6 +255,10 @@ export function removePlayer(
     const playerIndex = state.players.findIndex((p) => p.id === playerId);
     if (playerIndex < 0) return null;
 
+    const wasCurrentPlacer =
+        state.placingOrder[state.currentPlacerIndex] === playerId;
+    const removedOrderIndex = state.placingOrder.indexOf(playerId);
+
     state.players.splice(playerIndex, 1);
     const { [playerId]: _removedAnswer, ...remainingAnswers } = state.answers;
     state.answers = remainingAnswers;
@@ -262,17 +266,8 @@ export function removePlayer(
     state.placingOrder = state.placingOrder.filter((id) => id !== playerId);
     state.placedArrows = state.placedArrows.filter((id) => id !== playerId);
 
-    if (
-        state.phase === "placing" &&
-        state.currentPlacerIndex < state.placingOrder.length
-    ) {
-        const currentPlacerId =
-            state.placingOrder[state.currentPlacerIndex];
-        if (currentPlacerId === playerId) {
-            if (state.currentPlacerIndex >= state.placingOrder.length) {
-                return transitionToReveal(state);
-            }
-        }
+    if (removedOrderIndex !== -1 && removedOrderIndex < state.currentPlacerIndex) {
+        state.currentPlacerIndex -= 1;
     }
 
     if (state.players.length < 2) {
@@ -283,6 +278,14 @@ export function removePlayer(
             maxScore: state.totalRounds * (state.players.length + 1),
         };
     }
+
+    if (
+        state.phase === "placing" &&
+        state.currentPlacerIndex >= state.placingOrder.length
+    ) {
+        return transitionToReveal(state);
+    }
+    void wasCurrentPlacer;
 
     return null;
 }

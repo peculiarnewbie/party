@@ -4,6 +4,11 @@ import { Flip7Results, Flip7Status } from "./flip-7-status";
 import type { Flip7TableView } from "~/game/flip-7/table-view";
 
 export function Flip7TableDisplay(props: { view: Flip7TableView }) {
+    const isActive = (id: string) =>
+        props.view.currentPlayerId === id ||
+        (props.view.phase === "awaiting_target" &&
+            props.view.currentPlayerId === null &&
+            props.view.targetChoice?.chooserPlayerId === id);
     return (
         <section
             data-testid="flip-7-table-display"
@@ -23,9 +28,7 @@ export function Flip7TableDisplay(props: { view: Flip7TableView }) {
                     {(player) => (
                         <div
                             data-testid={`display-seat-${player().id}`}
-                            data-acting={String(
-                                props.view.currentPlayerId === player().id,
-                            )}
+                            data-acting={String(isActive(player().id))}
                         >
                             <PlayerBoard
                                 large
@@ -36,9 +39,7 @@ export function Flip7TableDisplay(props: { view: Flip7TableView }) {
                                             score.playerId === player().id,
                                     )?.score
                                 }
-                                isCurrent={
-                                    props.view.currentPlayerId === player().id
-                                }
+                                isCurrent={isActive(player().id)}
                                 isWinner={
                                     props.view.winners?.includes(player().id) ??
                                     false

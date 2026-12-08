@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flush } from "solid-js";
 import {
     createWebSocketRoomTransport,
+    wrapWebSocketAsTransport,
     type RoomTransport,
 } from "./room-transport";
 
@@ -16,7 +17,9 @@ class TestSocket {
     onclose: (() => void) | null = null;
     onerror: (() => void) | null = null;
     onmessage: ((event: { data: string }) => void) | null = null;
-    constructor(_url: string) {
+    url: string;
+    constructor(url: string) {
+        this.url = url;
         TestSocket.instances.push(this);
     }
     send(value: string) {
@@ -219,5 +222,117 @@ describe("room reconnection", () => {
 
         transport.clearLatest();
         expect(transport.latest("room_state")).toBeNull();
+    });
+
+    it("encodes the room id in the websocket url", () => {
+        expect(socket().url).toContain("/api/room/room");
+        const encoded = createWebSocketRoomTransport({
+            roomId: "a/b c?",
+            playerId: "player",
+            playerName: "Alex",
+            autoConnect: false,
+        });
+        encoded.connect();
+        expect(socket().url).toContain(
+            `/api/room/${encodeURIComponent("a/b c?")}`,
+        );
+        encoded.dispose();
+    });
+
+    it("reconnects immediately on wake when the socket is closed", async () => {
+        ready();
+        socket().close();
+        flush();
+        expect(transport.status()).toBe("reconnecting");
+        window.dispatchEvent(new Event("online"));
+        flush();
+        expect(TestSocket.instances).toHaveLength(2);
+    });
+
+    it("reconnects immediately on wake when the socket is stale", async () => {
+        ready();
+        await vi.advanceTimersByTimeAsync(61_000);
+        window.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(0);
+        flush();
+        expect(TestSocket.instances.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("does not let a queued microtask connect override a synchronous disconnect", async () => {
+        const instancesBefore = TestSocket.instances.length;
+        const created = createWebSocketRoomTransport({
+            roomId: "room",
+            playerId: "player",
+            playerName: "Alex",
+        });
+        created.disconnect();
+        await Promise.resolve();
+        await Promise.resolve();
+        flush();
+        expect(TestSocket.instances).toHaveLength(instancesBefore);
+        created.dispose();
+    });
+
+    it("swallows send failures and reconnects", () => {
+        ready();
+        const current = socket();
+        current.send = () => {
+            throw new DOMException("closed", "InvalidStateError");
+        };
+        expect(() =>
+            transport.send({ type: "poker:action" }),
+        ).not.toThrow();
+        flush();
+        expect(transport.status()).toBe("reconnecting");
+    });
+
+    it("swallows websocket constructor failures and retries", async () => {
+        class ThrowingSocket {
+            static OPEN = 1;
+            static CONNECTING = 0;
+            static CLOSED = 3;
+            constructor() {
+                throw new Error("constructor failed");
+            }
+        }
+        vi.stubGlobal("WebSocket", ThrowingSocket);
+        const created = createWebSocketRoomTransport({
+            roomId: "room",
+            playerId: "player",
+            playerName: "Alex",
+            autoConnect: false,
+        });
+        expect(() => created.connect()).not.toThrow();
+        flush();
+        expect(created.status()).toBe("reconnecting");
+        vi.stubGlobal("WebSocket", TestSocket);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(TestSocket.instances.length).toBeGreaterThanOrEqual(2);
+        created.dispose();
+    });
+
+    it("removes open, close, and error listeners on wrapped transport dispose", () => {
+        const removed: string[] = [];
+        const listeners = new Map<string, EventListener>();
+        const fakeWs = {
+            readyState: 1,
+            OPEN: 1,
+            send: (_value: string) => {
+                throw new Error("send failed");
+            },
+            close: () => {},
+            addEventListener: (type: string, listener: EventListener) => {
+                listeners.set(type, listener);
+            },
+            removeEventListener: (type: string) => {
+                removed.push(type);
+            },
+        } as unknown as WebSocket;
+        const wrapped = wrapWebSocketAsTransport(fakeWs);
+        expect(() => wrapped.send({ type: "x" })).not.toThrow();
+        wrapped.dispose();
+        expect(removed).toEqual(
+            expect.arrayContaining(["message", "open", "close", "error"]),
+        );
     });
 });

@@ -35,10 +35,15 @@ export const quizPlayerViewSchema = Schema.Struct({
     myAnswer: Schema.mutableKey(Schema.NullOr(Schema.String)),
 });
 
-export const quizServerMessageSchema = serverMessageWithData(
-    "quiz:state",
-    quizPlayerViewSchema,
-);
+export const quizServerMessageSchema = Schema.Union([
+    serverMessageWithData("quiz:state", quizPlayerViewSchema),
+    serverMessageWithData(
+        "quiz:error",
+        Schema.Struct({
+            message: Schema.mutableKey(Schema.String),
+        }),
+    ),
+]);
 
 export type QuizPlayer = SchemaType<typeof quizPlayerSchema>;
 export type QuizState = SchemaType<typeof quizStateSchema>;

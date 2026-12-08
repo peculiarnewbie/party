@@ -102,7 +102,11 @@ export function QuestionForm(props: Props) {
     function handleSubmit(event: Event) {
         event.preventDefault();
         if (props.saving) return;
-        const next = addAnother;
+        const submitter = (event as SubmitEvent).submitter;
+        const next = submitter
+            ? submitter instanceof HTMLElement &&
+              submitter.getAttribute("value") === "add-another"
+            : addAnother;
         addAnother = false;
         const cleanOptions = options().map((option) => ({
             ...option,
@@ -145,6 +149,9 @@ export function QuestionForm(props: Props) {
     return (
         <form
             onSubmit={handleSubmit}
+            onInvalid={() => {
+                addAnother = false;
+            }}
             class="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(280px,.85fr)]"
         >
             <fieldset disabled={props.saving} class="min-w-0 space-y-5">
@@ -421,6 +428,7 @@ export function QuestionForm(props: Props) {
                 <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-t-2 border-line bg-cream py-4 sm:flex sm:flex-wrap">
                     <button
                         type="submit"
+                        value="save"
                         onClick={() => {
                             addAnother = false;
                         }}
@@ -432,6 +440,7 @@ export function QuestionForm(props: Props) {
                     <Show when={props.allowAddAnother}>
                         <button
                             type="submit"
+                            value="add-another"
                             onClick={() => {
                                 addAnother = true;
                             }}

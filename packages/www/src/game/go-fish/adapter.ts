@@ -26,6 +26,7 @@ export const goFishModule = defineGame({
     prefix: "go_fish",
     stateSchema: goFishStateSchema,
     actions: goFishActions,
+    staleGuard: true,
     init: (players, ctx) =>
         initGame([...players], (items) => ctx.rng.shuffle(items)),
     reduce: (state, action, ctx) => {

@@ -5,7 +5,6 @@ import {
     Show,
     Switch,
     Match,
-    onCleanup,
 } from "solid-js";
 import {
     AnimatedNumber,
@@ -20,6 +19,7 @@ import type {
     CheeseThiefClientOutgoing,
 } from "~/game/cheese-thief/connection";
 import type { PartyLayout } from "~/components/party-layout-controls";
+import { createActionLock } from "~/game/use-action-lock";
 
 interface CheeseThiefRoomProps {
     roomId: string;
@@ -36,22 +36,21 @@ export function CheeseThiefRoom(props: CheeseThiefRoomProps) {
     const [selectedTarget, setSelectedTarget] = createSignal<string | null>(
         null,
     );
-    const [error, setError] = createSignal<string | null>(null);
     createEffect(
         () => `${view()?.myId}:${view()?.round}:${view()?.phase}`,
         () => {
             setSelectedTarget(null);
         },
     );
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "cheese_thief:error")
-                setError(event.data.message);
-            if (event.type === "cheese_thief:action") setError(null);
-        }),
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
     );
     const send = (message: CheeseThiefClientOutgoing) => {
         if (props.playerId) props.connection.send(message);
+    };
+    const sendHost = (message: CheeseThiefClientOutgoing) => {
+        actionLock.run(() => send(message));
     };
     const phase = () =>
         ({
@@ -87,7 +86,7 @@ export function CheeseThiefRoom(props: CheeseThiefRoomProps) {
                                     {phase()}
                                 </p>
                             </div>
-                            <Show when={v().isHost}>
+                            <Show when={v().isHost && v().phase !== "reveal"}>
                                 <TableButton
                                     onClick={props.onEndGame}
                                     tone="paper"
@@ -98,7 +97,7 @@ export function CheeseThiefRoom(props: CheeseThiefRoomProps) {
                                 </TableButton>
                             </Show>
                         </header>
-                        <Show when={error()}>
+                        <Show when={props.connection.error()}>
                             {(message) => (
                                 <p
                                     role="alert"
@@ -140,11 +139,12 @@ export function CheeseThiefRoom(props: CheeseThiefRoomProps) {
                                     >
                                         <TableButton
                                             onClick={() =>
-                                                send({
+                                                sendHost({
                                                     type: "cheese_thief:start_day",
                                                     data: {},
                                                 })
                                             }
+                                            disabled={actionLock.pending()}
                                             tone="navy"
                                             class="w-full mt-4"
                                         >
@@ -180,11 +180,12 @@ export function CheeseThiefRoom(props: CheeseThiefRoomProps) {
                                     >
                                         <TableButton
                                             onClick={() =>
-                                                send({
+                                                sendHost({
                                                     type: "cheese_thief:start_voting",
                                                     data: {},
                                                 })
                                             }
+                                            disabled={actionLock.pending()}
                                             tone="navy"
                                             class="w-full mt-4"
                                         >
@@ -206,8 +207,9 @@ export function CheeseThiefRoom(props: CheeseThiefRoomProps) {
                                                 data: { targetId: target },
                                             });
                                     }}
+                                    pending={actionLock.pending()}
                                     onReveal={() =>
-                                        send({
+                                        sendHost({
                                             type: "cheese_thief:reveal_votes",
                                             data: {},
                                         })
@@ -266,10 +268,14 @@ export function CheeseThiefRoom(props: CheeseThiefRoomProps) {
                                     <div class="flex gap-3 mt-5">
                                         <TableButton
                                             onClick={() =>
-                                                send({
+                                                sendHost({
                                                     type: "cheese_thief:next_round",
                                                     data: {},
                                                 })
+                                            }
+                                            disabled={
+                                                v().players.length < 2 ||
+                                                actionLock.pending()
                                             }
                                             tone="navy"
                                             class="flex-1 min-w-0"
@@ -284,6 +290,11 @@ export function CheeseThiefRoom(props: CheeseThiefRoomProps) {
                                             LOBBY
                                         </TableButton>
                                     </div>
+                                    <Show when={v().players.length < 2}>
+                                        <p class="mt-2 text-sm text-muted">
+                                            Need at least 2 players
+                                        </p>
+                                    </Show>
                                 </Show>
                             </Match>
                         </Switch>
@@ -435,6 +446,7 @@ function DieIcon(props: { value: number }) {
 function VotingPhase(props: {
     view: CheeseThiefPlayerView;
     selectedTarget: string | null;
+    pending?: boolean;
     onSelectTarget: (id: string | null) => void;
     onVote: () => void;
     onReveal: () => void;
@@ -508,7 +520,9 @@ function VotingPhase(props: {
                 <div class="mt-4 pt-4 border-t-2 border-ink">
                     <TableButton
                         onClick={props.onReveal}
-                        disabled={props.view.votedCount === 0}
+                        disabled={
+                            props.view.votedCount === 0 || props.pending
+                        }
                         tone="tomato"
                         class="w-full"
                     >

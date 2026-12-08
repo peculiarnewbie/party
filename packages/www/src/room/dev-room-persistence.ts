@@ -25,12 +25,16 @@ export function savePersistedDevRoom(
     state: PersistedDevRoom,
 ): void {
     if (typeof localStorage === "undefined") return;
-    localStorage.setItem(devRoomStorageKey(roomId), JSON.stringify(state));
+    try {
+        localStorage.setItem(devRoomStorageKey(roomId), JSON.stringify(state));
+    } catch {}
 }
 
 export function clearPersistedDevRoom(roomId: string): void {
     if (typeof localStorage === "undefined") return;
-    localStorage.removeItem(devRoomStorageKey(roomId));
+    try {
+        localStorage.removeItem(devRoomStorageKey(roomId));
+    } catch {}
 }
 
 export function defaultPersistedDevRoom(

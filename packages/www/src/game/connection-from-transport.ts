@@ -61,6 +61,7 @@ export function createGameConnectionFromTransport<
                 raw,
             ) as SchemaType<ServerSchema> & { type: string };
         } catch {
+            setError("Game update could not be read — please reload the page.");
             return;
         }
 

@@ -259,6 +259,7 @@ export function processAction(
                 playerId: action.playerId,
                 drewAskedRank: false,
                 bookMade: false,
+                drewCard: false,
             };
             state.lastResult = result;
             return result;
@@ -279,6 +280,7 @@ export function processAction(
                 playerId: action.playerId,
                 drewAskedRank,
                 bookMade,
+                drewCard: true,
             };
             state.lastResult = result;
             return result;

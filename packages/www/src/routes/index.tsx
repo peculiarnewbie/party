@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/solid-router";
-import { createSignal, For } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { SvgDice } from "~/assets/svg-dice";
 import { SvgPawn } from "~/assets/svg-pawn";
 import { SvgCard } from "~/assets/svg-card";
@@ -8,7 +8,11 @@ import { SvgStar } from "~/assets/svg-star";
 import { SvgBrain } from "~/assets/svg-brain";
 import { SvgLetterA } from "~/assets/svg-letter-a";
 import { SvgTimer } from "~/assets/svg-timer";
-import { createRoomId, normalizeRoomId } from "~/utils/room-id";
+import {
+    createRoomId,
+    isValidRoomId,
+    normalizeRoomId,
+} from "~/utils/room-id";
 
 export const Route = createFileRoute("/")({
     component: Index,
@@ -25,12 +29,19 @@ const GAMES = [
 
 type GameId = (typeof GAMES)[number]["id"];
 
-function GameIcon({ id, active }: { id: GameId; active: boolean }) {
-    const c = active ? "#ddd5c4" : "#1a3a6e";
-    if (id === "trivia") return <SvgBrain color={c} size={24} />;
-    if (id === "word") return <SvgLetterA color={c} size={24} />;
-    if (id === "quick") return <SvgTimer color={c} size={24} />;
-    return <SvgStar color={c} size={24} />;
+function GameIcon(props: { id: GameId; active: boolean }) {
+    const icon = (active: boolean) => {
+        const c = active ? "#ddd5c4" : "#1a3a6e";
+        if (props.id === "trivia") return <SvgBrain color={c} size={24} />;
+        if (props.id === "word") return <SvgLetterA color={c} size={24} />;
+        if (props.id === "quick") return <SvgTimer color={c} size={24} />;
+        return <SvgStar color={c} size={24} />;
+    };
+    return (
+        <Show when={props.active} fallback={icon(false)}>
+            {icon(true)}
+        </Show>
+    );
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────
@@ -42,7 +53,9 @@ function Index() {
     const join = (e: Event) => {
         e.preventDefault();
         const roomId = normalizeRoomId(roomCode());
-        if (roomId) window.location.href = `/room/${roomId}`;
+        if (isValidRoomId(roomId)) {
+            window.location.href = `/room/${encodeURIComponent(roomId)}`;
+        }
     };
 
     const create = () => {

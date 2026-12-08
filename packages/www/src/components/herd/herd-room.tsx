@@ -1,4 +1,11 @@
-import { createSignal, For, Show, Switch, Match, onCleanup } from "solid-js";
+import {
+    createEffect,
+    createSignal,
+    For,
+    Show,
+    Switch,
+    Match,
+} from "solid-js";
 import { TableButton, TablePanel } from "~/components/casino";
 import { HerdDiscussion } from "./herd-discussion";
 import type { Component } from "solid-js";
@@ -6,6 +13,7 @@ import type { HerdPlayerView } from "~/game/herd/views";
 import type { HerdConnection } from "~/game/herd/connection";
 
 import type { PartyLayout } from "~/components/party-layout-controls";
+import { createActionLock } from "~/game/use-action-lock";
 
 interface HerdRoomProps {
     initialLayout?: PartyLayout;
@@ -19,47 +27,53 @@ interface HerdRoomProps {
 
 export const HerdRoom: Component<HerdRoomProps> = (props) => {
     const view = () => props.connection.view();
-    const [errorMessage, setErrorMessage] = createSignal<string | null>(null);
     const [answerInput, setAnswerInput] = createSignal("");
     const [customQuestionInput, setCustomQuestionInput] = createSignal("");
     const [editingAnswer, setEditingAnswer] = createSignal(false);
 
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "herd:error") {
-                setErrorMessage(event.data.message);
-            }
-            if (event.type === "herd:action") {
-                setErrorMessage(null);
-                const action = event.data as { type?: string };
-                if (
-                    action.type === "question_started" ||
-                    action.type === "round_advanced"
-                ) {
-                    setAnswerInput("");
-                    setEditingAnswer(false);
-                }
-            }
-        }),
+    createEffect(
+        () => `${view()?.roundNumber}:${view()?.phase}`,
+        (current, previous) => {
+            if (current === previous) return;
+            setAnswerInput("");
+            setEditingAnswer(false);
+        },
+    );
+    createEffect(
+        () => view()?.myAnswer,
+        (current, previous) => {
+            if (current !== undefined && current !== previous)
+                setEditingAnswer(false);
+        },
     );
 
     const handleSubmitAnswer = () => {
         const answer = answerInput().trim();
         if (answer.length === 0) return;
+        if (view()?.myAnswer === answer) {
+            setEditingAnswer(false);
+            return;
+        }
         props.connection.send({
             type: "herd:submit_answer",
             data: { answer },
         });
-        setEditingAnswer(false);
     };
+
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
+    );
 
     const handleNextQuestion = () => {
         const custom = customQuestionInput().trim();
-        props.connection.send({
-            type: "herd:next_question",
-            data: custom ? { customQuestion: custom } : {},
+        actionLock.run(() => {
+            props.connection.send({
+                type: "herd:next_question",
+                data: custom ? { customQuestion: custom } : {},
+            });
+            setCustomQuestionInput("");
         });
-        setCustomQuestionInput("");
     };
 
     const handleTogglePinkCow = (enabled: boolean) => {
@@ -70,17 +84,21 @@ export const HerdRoom: Component<HerdRoomProps> = (props) => {
     };
 
     const handleCloseAnswers = () => {
-        props.connection.send({
-            type: "herd:close_answers",
-            data: {},
-        });
+        actionLock.run(() =>
+            props.connection.send({
+                type: "herd:close_answers",
+                data: {},
+            }),
+        );
     };
 
     const handleNextRound = () => {
-        props.connection.send({
-            type: "herd:next_round",
-            data: {},
-        });
+        actionLock.run(() =>
+            props.connection.send({
+                type: "herd:next_round",
+                data: {},
+            }),
+        );
     };
 
     const playerName = (id: string) => {
@@ -126,7 +144,9 @@ export const HerdRoom: Component<HerdRoomProps> = (props) => {
                                     </Show>
                                 </div>
                             </div>
-                            <Show when={v().isHost}>
+                            <Show
+                                when={v().isHost && v().phase !== "game_over"}
+                            >
                                 <button
                                     type="button"
                                     onClick={props.onEndGame}
@@ -137,7 +157,7 @@ export const HerdRoom: Component<HerdRoomProps> = (props) => {
                             </Show>
                         </div>
 
-                        <Show when={errorMessage()}>
+                        <Show when={props.connection.error()}>
                             {(message) => (
                                 <p
                                     role="alert"
@@ -159,6 +179,7 @@ export const HerdRoom: Component<HerdRoomProps> = (props) => {
                                     <Match when={v().phase === "waiting"}>
                                         <WaitingPhase
                                             view={v()}
+                                            pending={actionLock.pending()}
                                             customQuestion={customQuestionInput()}
                                             setCustomQuestion={
                                                 setCustomQuestionInput
@@ -175,6 +196,7 @@ export const HerdRoom: Component<HerdRoomProps> = (props) => {
                                     <Match when={v().phase === "answering"}>
                                         <AnsweringPhase
                                             view={v()}
+                                            pending={actionLock.pending()}
                                             answerInput={answerInput()}
                                             setAnswerInput={setAnswerInput}
                                             editingAnswer={editingAnswer()}
@@ -263,6 +285,7 @@ export const HerdRoom: Component<HerdRoomProps> = (props) => {
                                                 props.initialLayout ===
                                                 "controller"
                                             }
+                                            pending={actionLock.pending()}
                                             view={v()}
                                             onNextRound={handleNextRound}
                                         />
@@ -295,6 +318,7 @@ export const HerdRoom: Component<HerdRoomProps> = (props) => {
 
 const WaitingPhase: Component<{
     view: HerdPlayerView;
+    pending?: boolean;
     customQuestion: string;
     setCustomQuestion: (v: string) => void;
     onNextQuestion: () => void;
@@ -341,6 +365,7 @@ const WaitingPhase: Component<{
 
                 <TableButton
                     onClick={props.onNextQuestion}
+                    disabled={props.pending}
                     tone="navy"
                     class="w-full"
                 >
@@ -392,6 +417,7 @@ const WaitingPhase: Component<{
 
 const AnsweringPhase: Component<{
     view: HerdPlayerView;
+    pending?: boolean;
     answerInput: string;
     setAnswerInput: (v: string) => void;
     editingAnswer: boolean;
@@ -492,6 +518,7 @@ const AnsweringPhase: Component<{
                     </div>
                     <TableButton
                         onClick={props.onCloseAnswers}
+                        disabled={props.pending}
                         tone="navy"
                         class="w-full"
                     >
@@ -505,6 +532,7 @@ const AnsweringPhase: Component<{
 
 const ScoredPhase: Component<{
     compact?: boolean;
+    pending?: boolean;
     view: HerdPlayerView;
     onNextRound: () => void;
 }> = (props) => {
@@ -647,6 +675,7 @@ const ScoredPhase: Component<{
             <Show when={props.view.isHost}>
                 <TableButton
                     onClick={props.onNextRound}
+                    disabled={props.pending}
                     tone="navy"
                     class="w-full"
                 >
@@ -665,7 +694,7 @@ const GameOverPhase: Component<{
     const winnerName = () =>
         props.view.winnerId
             ? props.playerName(props.view.winnerId).toUpperCase()
-            : "???";
+            : null;
 
     return (
         <div class="border-2 border-[#1a1a1a] bg-[#c9c0b0] p-8 shadow-[6px_6px_0_#1a1a1a] text-center">
@@ -673,7 +702,9 @@ const GameOverPhase: Component<{
                 GAME OVER
             </div>
             <h2 class="font-bebas text-[2.4rem] tracking-[.06em] leading-tight mb-2">
-                {winnerName()} WINS!
+                <Show when={winnerName()} fallback="NO WINNER">
+                    {(name) => <>{name()} WINS!</>}
+                </Show>
             </h2>
             <p class="text-[.9rem] text-[#5a5040] mb-6">
                 After {props.view.roundNumber} round

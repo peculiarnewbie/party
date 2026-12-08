@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
 import { TableButton } from "~/components/casino";
 import { HerdAnswerGroups } from "./herd-answer-groups";
 import type { HerdPlayerView } from "~/game/herd/views";
@@ -24,7 +24,15 @@ export function HerdDiscussion(props: {
             setSelectedId(groupId);
         }
     };
+    createEffect(
+        () => props.view.answerGroups.length,
+        (length) => {
+            if (length <= 8) setSearch("");
+        },
+    );
     const groups = () => {
+        if (props.view.answerGroups.length <= 8)
+            return props.view.answerGroups;
         const query = search().trim().toLowerCase();
         return props.view.answerGroups.filter(
             (group) =>

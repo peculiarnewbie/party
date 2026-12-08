@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { TableButton } from "~/components/casino/table-button";
 import { PlayerAvatar } from "~/components/casino/player-avatar";
 import { PlayerBoard } from "./player-board";
@@ -8,6 +8,7 @@ import type {
     Flip7ClientOutgoing,
     Flip7Connection,
 } from "~/game/flip-7/connection";
+import { createActionLock } from "~/game/use-action-lock";
 
 interface Flip7RoomProps {
     roomId: string;
@@ -23,17 +24,14 @@ export function Flip7Room(props: Flip7RoomProps) {
     const layout = () => props.initialLayout ?? "table";
     const phone = () => layout() === "controller";
     const view = () => props.connection.view();
-    const [error, setError] = createSignal<string | null>(null);
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
+    );
     const send = (message: Flip7ClientOutgoing) => {
         if (!props.playerId) return;
-        setError(null);
-        props.connection.send(message);
+        actionLock.run(() => props.connection.send(message));
     };
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "flip_7:error") setError(event.data.message);
-        }),
-    );
     const finished = () =>
         view()?.phase === "round_over" || view()?.phase === "game_over";
     const players = () =>
@@ -46,7 +44,14 @@ export function Flip7Room(props: Flip7RoomProps) {
             data-layout={layout()}
             class="paper min-h-screen font-karla text-ink"
         >
-            <Show when={view()}>
+            <Show
+                when={view()}
+                fallback={
+                    <p role="status" class="px-3 py-4 font-bebas text-xl">
+                        Connecting to the game…
+                    </p>
+                }
+            >
                 {(state) => (
                     <div
                         class={`mx-auto space-y-4 px-3 py-4 ${phone() ? "max-w-md" : "max-w-6xl"}`}
@@ -78,7 +83,7 @@ export function Flip7Room(props: Flip7RoomProps) {
                             </Show>
                         </header>
                         <Flip7Status view={state()} />
-                        <Show when={error()}>
+                        <Show when={props.connection.error()}>
                             {(message) => (
                                 <p
                                     role="alert"
@@ -108,7 +113,14 @@ export function Flip7Room(props: Flip7RoomProps) {
                                                 }
                                                 isCurrent={
                                                     state().currentPlayerId ===
-                                                    player().id
+                                                        player().id ||
+                                                    (state().phase ===
+                                                        "awaiting_target" &&
+                                                        state().currentPlayerId ===
+                                                            null &&
+                                                        state().targetChoice
+                                                            ?.chooserPlayerId ===
+                                                            player().id)
                                                 }
                                                 isWinner={
                                                     state().winners?.includes(
@@ -135,6 +147,7 @@ export function Flip7Room(props: Flip7RoomProps) {
                                             {(player) => (
                                                 <TableButton
                                                     tone="cream"
+                                                    disabled={actionLock.pending()}
                                                     label={player().name}
                                                     class="flex min-w-0 items-center gap-2 px-2 !text-lg !tracking-normal"
                                                     onClick={() =>
@@ -169,7 +182,10 @@ export function Flip7Room(props: Flip7RoomProps) {
                                     <div class="grid grid-cols-2 gap-3">
                                         <TableButton
                                             tone="navy"
-                                            disabled={!state().canHit}
+                                            disabled={
+                                                !state().canHit ||
+                                                actionLock.pending()
+                                            }
                                             onClick={() =>
                                                 send({
                                                     type: "flip_7:hit",
@@ -181,7 +197,10 @@ export function Flip7Room(props: Flip7RoomProps) {
                                         </TableButton>
                                         <TableButton
                                             tone="sun"
-                                            disabled={!state().canStay}
+                                            disabled={
+                                                !state().canStay ||
+                                                actionLock.pending()
+                                            }
                                             onClick={() =>
                                                 send({
                                                     type: "flip_7:stay",
@@ -214,6 +233,7 @@ export function Flip7Room(props: Flip7RoomProps) {
                                         >
                                             <TableButton
                                                 tone="navy"
+                                                disabled={actionLock.pending()}
                                                 class="w-full"
                                                 onClick={() =>
                                                     send({

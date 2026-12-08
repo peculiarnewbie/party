@@ -1,11 +1,4 @@
-import {
-    createEffect,
-    createMemo,
-    createSignal,
-    For,
-    onCleanup,
-    Show,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { TableButton } from "~/components/casino/table-button";
 import { PerudoDie } from "./perudo-art";
 import { PerudoBoard, PerudoStatus } from "./perudo-board";
@@ -16,6 +9,7 @@ import type {
     PerudoConnection,
 } from "~/game/perudo/connection";
 import type { FaceValue } from "~/game/perudo/types";
+import { createActionLock } from "~/game/use-action-lock";
 
 interface PerudoRoomProps {
     roomId: string;
@@ -36,7 +30,6 @@ export function PerudoRoom(props: PerudoRoomProps) {
         view()?.players.find((player) => player.id === props.playerId);
     const [quantity, setQuantity] = createSignal(1);
     const [face, setFace] = createSignal<FaceValue>(1);
-    const [error, setError] = createSignal<string | null>(null);
     const bidDefaults = createMemo(
         () => {
             const state = view();
@@ -63,7 +56,6 @@ export function PerudoRoom(props: PerudoRoomProps) {
     createEffect(bidDefaults, (defaults) => {
         setQuantity(defaults.quantity);
         setFace(defaults.face);
-        setError(null);
     });
     const validity = () =>
         isValidBid(
@@ -71,23 +63,31 @@ export function PerudoRoom(props: PerudoRoomProps) {
             view()?.currentBid ?? null,
             view()?.totalDiceInPlay ?? 0,
         );
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
+    );
     const send = (message: PerudoClientOutgoing) => {
         if (!props.playerId) return;
-        setError(null);
-        props.connection.send(message);
+        actionLock.run(() => props.connection.send(message));
     };
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "perudo:error") setError(event.data.message);
-        }),
-    );
     return (
         <section
             data-testid="perudo-room"
             data-layout={layout()}
             class="paper min-h-screen font-karla text-ink"
         >
-            <Show when={view()}>
+            <Show
+                when={view()}
+                fallback={
+                    <p
+                        role="status"
+                        class="p-8 text-center font-bebas text-2xl text-navy"
+                    >
+                        LOADING GAME...
+                    </p>
+                }
+            >
                 {(state) => (
                     <div
                         class={`mx-auto space-y-4 px-3 py-4 ${phone() ? "max-w-md" : "max-w-6xl"}`}
@@ -118,7 +118,7 @@ export function PerudoRoom(props: PerudoRoomProps) {
                             </Show>
                         </header>
                         <PerudoStatus view={state()} />
-                        <Show when={error()}>
+                        <Show when={props.connection.error()}>
                             {(message) => (
                                 <p
                                     role="alert"
@@ -183,6 +183,7 @@ export function PerudoRoom(props: PerudoRoomProps) {
                                 >
                                     <TableButton
                                         tone="sun"
+                                        disabled={actionLock.pending()}
                                         class="w-full"
                                         onClick={() =>
                                             send({
@@ -304,7 +305,8 @@ export function PerudoRoom(props: PerudoRoomProps) {
                                                 tone="navy"
                                                 disabled={
                                                     !state().canBid ||
-                                                    !validity().valid
+                                                    !validity().valid ||
+                                                    actionLock.pending()
                                                 }
                                                 onClick={() =>
                                                     send({
@@ -322,7 +324,10 @@ export function PerudoRoom(props: PerudoRoomProps) {
                                             <TableButton
                                                 tone="tomato"
                                                 class="!text-xl !tracking-wide"
-                                                disabled={!state().canChallenge}
+                                                disabled={
+                                                    !state().canChallenge ||
+                                                    actionLock.pending()
+                                                }
                                                 onClick={() =>
                                                     send({
                                                         type: "perudo:challenge",

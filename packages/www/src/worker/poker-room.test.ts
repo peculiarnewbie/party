@@ -500,6 +500,46 @@ describe("GameRoom poker sequences", () => {
                     id: "p4",
                     name: "Dana",
                 });
+
+                const leaveCursor = alice.cursor();
+                dana.send({
+                    type: "leave_game",
+                    playerId: "p4",
+                    playerName: "Dana",
+                    data: {},
+                });
+                await alice.waitForMessage(
+                    (message) =>
+                        isRoomStateMessage(message) &&
+                        message.data.gameParticipants.some(
+                            (participant) =>
+                                participant.playerId === "p4" &&
+                                participant.status === "left_game",
+                        ),
+                    { since: leaveCursor },
+                );
+                const afterLeave = await withRoom(
+                    roomId,
+                    async (_, instance) => {
+                        return {
+                            participants: instance.state.gameParticipants,
+                            spectators:
+                                (
+                                    instance.gameStateHolder
+                                        .current as PokerState | null
+                                )?.spectators ?? [],
+                        };
+                    },
+                );
+                expect(afterLeave.participants).toEqual([
+                    { playerId: "p1", status: "active" },
+                    { playerId: "p2", status: "active" },
+                    { playerId: "p4", status: "left_game" },
+                ]);
+                expect(afterLeave.spectators).not.toContainEqual({
+                    id: "p4",
+                    name: "Dana",
+                });
             } finally {
                 dana.close();
             }

@@ -1,4 +1,5 @@
 import { TableButton, TablePanel, TableLayout } from "~/components/casino";
+import { createActionLock } from "~/game/use-action-lock";
 import { type PartyLayout } from "~/components/party-layout-controls";
 import { PlayerArea } from "./player-area";
 import { BlackjackFelt, OUTCOMES } from "./blackjack-felt";
@@ -9,7 +10,6 @@ import {
     Show,
     onCleanup,
     createMemo,
-    untrack,
 } from "solid-js";
 import type { Component } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -63,6 +63,64 @@ export const BlackjackRoom: Component<BlackjackRoomProps> = (props) => {
     };
     onCleanup(() => clearTimeout(announcementTimer));
 
+    const actionLock = createActionLock(
+        gameView,
+        () => props.connection.error(),
+    );
+    const pending = actionLock.pending;
+
+    createEffect(
+        () => {
+            const view = gameView();
+            if (!view || view.phase !== "settled" || !view.results)
+                return null;
+            const result = view.results.find(
+                (entry) => entry.playerId === props.playerId,
+            );
+            if (!result) return null;
+            return {
+                round: view.roundNumber,
+                netChips: result.netChips,
+                outcomes: result.hands.map((hand) => hand.outcome).join(","),
+                controller: isController(),
+            };
+        },
+        (next, previous) => {
+            if (!next || previous === undefined) return;
+            if (previous?.round === next.round) return;
+            if (next.controller)
+                playSfx(
+                    next.netChips > 0
+                        ? "win"
+                        : next.netChips < 0
+                          ? "lose"
+                          : "chip",
+                    600,
+                );
+            const outcomes = next.outcomes.split(",").filter(Boolean);
+            if (outcomes.includes("blackjack") && next.netChips > 0) {
+                showAnnouncement(
+                    `BLACKJACK! YOU WON ${next.netChips} CHIPS!`,
+                    "good",
+                );
+            } else if (next.netChips > 0) {
+                showAnnouncement(`YOU WON ${next.netChips} CHIPS!`, "good");
+            } else if (next.netChips < 0) {
+                const bustedOnly =
+                    outcomes.length > 0 &&
+                    outcomes.every((outcome) => outcome === "bust");
+                showAnnouncement(
+                    bustedOnly
+                        ? `BUSTED! YOU LOST ${Math.abs(next.netChips)} CHIPS`
+                        : `YOU LOST ${Math.abs(next.netChips)} CHIPS`,
+                    "bad",
+                );
+            } else {
+                showAnnouncement("PUSH - CHIPS RETURNED");
+            }
+        },
+    );
+
     onCleanup(
         props.connection.subscribe((event) => {
             if (event.type === "blackjack:action") {
@@ -92,36 +150,6 @@ export const BlackjackRoom: Component<BlackjackRoomProps> = (props) => {
                 }
             }
 
-            if (event.type === "blackjack:settled") {
-                const d = event.data as Record<string, any>;
-                const me = d.results?.find(
-                    (r: any) => r.playerId === props.playerId,
-                );
-                if (me && untrack(isController))
-                    playSfx(
-                        me.netChips > 0
-                            ? "win"
-                            : me.netChips < 0
-                              ? "lose"
-                              : "chip",
-                        600,
-                    );
-                if (me) {
-                    if (me.netChips > 0) {
-                        showAnnouncement(
-                            `YOU WON ${me.netChips} CHIPS!`,
-                            "good",
-                        );
-                    } else if (me.netChips < 0) {
-                        showAnnouncement(
-                            `YOU LOST ${Math.abs(me.netChips)} CHIPS`,
-                            "bad",
-                        );
-                    } else {
-                        showAnnouncement("PUSH - CHIPS RETURNED");
-                    }
-                }
-            }
         }),
     );
 
@@ -174,45 +202,64 @@ export const BlackjackRoom: Component<BlackjackRoomProps> = (props) => {
 
     const placeBet = () => {
         if (!props.playerId) return;
-        props.connection.send({
-            type: "blackjack:bet",
-            data: { amount: betAmount() },
+        actionLock.run(() => {
+            props.connection.send({
+                type: "blackjack:bet",
+                data: { amount: betAmount() },
+            });
         });
     };
     const hit = () => {
         if (!props.playerId) return;
-        props.connection.send({ type: "blackjack:hit", data: {} });
+        actionLock.run(() => {
+            props.connection.send({ type: "blackjack:hit", data: {} });
+        });
     };
     const stand = () => {
         if (!props.playerId) return;
-        props.connection.send({ type: "blackjack:stand", data: {} });
+        actionLock.run(() => {
+            props.connection.send({ type: "blackjack:stand", data: {} });
+        });
     };
     const doubleDown = () => {
         if (!props.playerId) return;
-        props.connection.send({ type: "blackjack:double", data: {} });
+        actionLock.run(() => {
+            props.connection.send({ type: "blackjack:double", data: {} });
+        });
     };
     const split = () => {
         if (!props.playerId) return;
-        props.connection.send({ type: "blackjack:split", data: {} });
+        actionLock.run(() => {
+            props.connection.send({ type: "blackjack:split", data: {} });
+        });
     };
     const acceptInsurance = () => {
         if (!props.playerId) return;
-        props.connection.send({
-            type: "blackjack:insurance",
-            data: { accept: true },
+        actionLock.run(() => {
+            props.connection.send({
+                type: "blackjack:insurance",
+                data: { accept: true },
+            });
         });
     };
     const declineInsurance = () => {
         if (!props.playerId) return;
-        props.connection.send({
-            type: "blackjack:insurance",
-            data: { accept: false },
+        actionLock.run(() => {
+            props.connection.send({
+                type: "blackjack:insurance",
+                data: { accept: false },
+            });
         });
     };
 
     const bigWin = () =>
         myResult()?.hands.some((hand) => hand.outcome === "blackjack") ||
         (myResult()?.netChips ?? 0) > 0;
+
+    const insuranceCost = () => Math.floor((me()?.bet ?? 0) / 2);
+    const canAffordInsurance = () => (me()?.chips ?? 0) >= insuranceCost();
+    const isSittingOut = () =>
+        !!me() && me()!.done && me()!.bet === 0 && me()!.chips < MIN_BET;
 
     const actionPanel = () => (
         <TablePanel
@@ -222,6 +269,25 @@ export const BlackjackRoom: Component<BlackjackRoomProps> = (props) => {
                 gameView()?.needsInsurance
             }
         >
+            <Show when={gameView() === null}>
+                <div class="text-center py-2">
+                    <span
+                        role="status"
+                        class="font-bebas text-lg tracking-[.2em] text-[#5a5040] animate-pulse-fast"
+                    >
+                        CONNECTING...
+                    </span>
+                </div>
+            </Show>
+
+            <Show when={isSittingOut()}>
+                <div class="text-center py-2">
+                    <span class="font-bebas text-lg tracking-[.2em] text-[#5a5040]">
+                        SITTING OUT — NOT ENOUGH CHIPS TO BET
+                    </span>
+                </div>
+            </Show>
+
             <Show when={gameView()?.needsBet}>
                 <div class="flex flex-col items-center gap-3">
                     <span class="font-bebas text-sm tracking-[.3em] text-[#5a5040]">
@@ -278,7 +344,7 @@ export const BlackjackRoom: Component<BlackjackRoomProps> = (props) => {
                     </div>
                     <TableButton
                         onClick={placeBet}
-                        disabled={betAmount() < MIN_BET}
+                        disabled={betAmount() < MIN_BET || pending()}
                         class="w-full max-w-xs"
                         tone="tomato"
                     >
@@ -308,14 +374,26 @@ export const BlackjackRoom: Component<BlackjackRoomProps> = (props) => {
                         DEALER SHOWS ACE - INSURANCE?
                     </span>
                     <span class="font-karla text-sm text-[#5a5040]">
-                        Cost: ${Math.floor((me()?.bet ?? 0) / 2)} (half your
-                        bet)
+                        Cost: ${insuranceCost()} (half your bet)
                     </span>
+                    <Show when={!canAffordInsurance()}>
+                        <span class="font-bebas text-sm tracking-[.16em] text-[#c0261a]">
+                            NOT ENOUGH CHIPS FOR INSURANCE
+                        </span>
+                    </Show>
                     <div class="grid grid-cols-2 gap-3 w-full max-w-xs">
-                        <TableButton onClick={acceptInsurance} tone="navy">
+                        <TableButton
+                            onClick={acceptInsurance}
+                            tone="navy"
+                            disabled={!canAffordInsurance() || pending()}
+                        >
                             YES
                         </TableButton>
-                        <TableButton onClick={declineInsurance} tone="paper">
+                        <TableButton
+                            onClick={declineInsurance}
+                            tone="paper"
+                            disabled={pending()}
+                        >
                             NO
                         </TableButton>
                     </div>
@@ -348,22 +426,38 @@ export const BlackjackRoom: Component<BlackjackRoomProps> = (props) => {
                     </span>
                     <div class="grid grid-cols-2 gap-3 w-full">
                         <Show when={gameView()?.canHit}>
-                            <TableButton onClick={hit} tone="navy">
+                            <TableButton
+                                onClick={hit}
+                                tone="navy"
+                                disabled={pending()}
+                            >
                                 HIT
                             </TableButton>
                         </Show>
                         <Show when={gameView()?.canStand}>
-                            <TableButton onClick={stand} tone="tomato">
+                            <TableButton
+                                onClick={stand}
+                                tone="tomato"
+                                disabled={pending()}
+                            >
                                 STAND
                             </TableButton>
                         </Show>
                         <Show when={gameView()?.canDouble}>
-                            <TableButton onClick={doubleDown} tone="sun">
+                            <TableButton
+                                onClick={doubleDown}
+                                tone="sun"
+                                disabled={pending()}
+                            >
                                 DOUBLE
                             </TableButton>
                         </Show>
                         <Show when={gameView()?.canSplit}>
-                            <TableButton onClick={split} tone="teal">
+                            <TableButton
+                                onClick={split}
+                                tone="teal"
+                                disabled={pending()}
+                            >
                                 SPLIT
                             </TableButton>
                         </Show>
@@ -498,6 +592,17 @@ export const BlackjackRoom: Component<BlackjackRoomProps> = (props) => {
                             {item.text}
                         </span>
                     </div>
+                )}
+            </Show>
+
+            <Show when={props.connection.error()}>
+                {(message) => (
+                    <p
+                        role="alert"
+                        class="mx-3 mt-3 border-2 border-[#1a1a1a] bg-[#c0261a] px-4 pt-2 pb-1.5 text-center font-bebas tracking-[.12em] text-[#f7f2de] shadow-[4px_4px_0_#1a1a1a]"
+                    >
+                        {message()}
+                    </p>
                 )}
             </Show>
 

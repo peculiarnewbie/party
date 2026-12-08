@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { Schema } from "effect";
+import { perudoStateSchema } from "./schemas";
 import {
     initGame,
     processAction,
@@ -313,7 +315,7 @@ describe("processAction", () => {
         }
     });
 
-    it("sets palificoRound when player drops to 1 die", () => {
+    it("keeps the challenged palificoRound during revealing and applies the next one after", () => {
         const state = initGame(
             PLAYERS,
             fixedRollFn([1, 1, 1, 4, 5, 6, 6, 6, 6, 6]),
@@ -327,7 +329,18 @@ describe("processAction", () => {
             type: "challenge",
             playerId: "p2",
         });
+        expect(result.type).toBe("player_eliminated");
+        if (result.type === "player_eliminated") {
+            expect(result.palificoRound).toBe(true);
+        }
+        expect(state.phase).toBe("revealing");
+        expect(state.palificoRound).toBe(false);
+        expect(state.nextPalificoRound).toBe(true);
+        expect(state.lastChallengeResult?.palificoRound).toBe(false);
+        finishReveal(state, fixedRollFn([2, 3]));
+        expect(state.phase).toBe("round_start");
         expect(state.palificoRound).toBe(true);
+        expect(state.nextPalificoRound).toBe(false);
     });
 
     it("declares game over when only one player remains", () => {
@@ -604,5 +617,104 @@ describe("full game flow", () => {
             expect(result.loserId).toBe("p1");
             expect(result.wasCorrect).toBe(false);
         }
+    });
+});
+
+describe("challenge reveal snapshot", () => {
+    it("reveals pre-penalty dice that match actualCount during revealing", () => {
+        const state = initGame(
+            PLAYERS,
+            fixedRollFn([3, 3, 3, 4, 5, 6, 6, 6, 6, 6]),
+        );
+        state.phase = "bidding";
+        state.currentBid = { playerId: "p1", quantity: 5, faceValue: 3 };
+        state.currentPlayerIndex = 1;
+        const before = state.players.map((player) => [...player.dice]);
+        processAction(state, { type: "challenge", playerId: "p2" });
+
+        expect(state.phase).toBe("revealing");
+        expect(state.players[0].dice).toHaveLength(4);
+        expect(state.lastChallengeResult?.revealedDiceByPlayer).toEqual({
+            p1: before[0],
+            p2: before[1],
+        });
+        expect(state.lastChallengeResult?.actualCount).toBe(3);
+
+        const view = getPlayerView(state, "p2");
+        expect(view.palificoRound).toBe(false);
+        expect(
+            view.players.find((player) => player.id === "p1")?.dice,
+        ).toEqual(before[0]);
+        expect(
+            view.players.find((player) => player.id === "p2")?.dice,
+        ).toEqual(before[1]);
+
+        finishReveal(state, fixedRollFn([2]));
+        expect(state.lastChallengeResult).toBeNull();
+        expect(getPlayerView(state, "p2").players[0]?.dice).toBeNull();
+    });
+
+    it("reveals the eliminated loser's final die at game_over", () => {
+        const state = initGame(
+            PLAYERS,
+            fixedRollFn([6, 6, 6, 6, 6, 2, 3, 3, 3, 3]),
+        );
+        state.phase = "bidding";
+        state.currentBid = { playerId: "p1", quantity: 5, faceValue: 6 };
+        state.currentPlayerIndex = 1;
+        state.players[1].dice = [2];
+        const result = processAction(state, {
+            type: "challenge",
+            playerId: "p2",
+        });
+
+        expect(result.type).toBe("game_over");
+        expect(state.phase).toBe("game_over");
+        expect(state.players[1].eliminated).toBe(true);
+        expect(state.players[1].dice).toEqual([]);
+        expect(state.lastChallengeResult?.palificoRound).toBe(false);
+        expect(
+            state.lastChallengeResult?.revealedDiceByPlayer?.p2,
+        ).toEqual([2]);
+
+        const view = getPlayerView(state, "p1");
+        const loser = view.players.find((player) => player.id === "p2");
+        expect(loser?.eliminated).toBe(true);
+        expect(loser?.dice).toEqual([2]);
+        expect(loser?.diceCount).toBe(0);
+        expect(
+            view.players.find((player) => player.id === "p1")?.dice,
+        ).toEqual([6, 6, 6, 6, 6]);
+    });
+
+    it("decodes snapshots without the optional reveal fields", () => {
+        const state = initGame(
+            PLAYERS,
+            fixedRollFn([3, 3, 3, 4, 5, 6, 6, 6, 6, 6]),
+        );
+        state.phase = "bidding";
+        state.currentBid = { playerId: "p1", quantity: 5, faceValue: 3 };
+        state.currentPlayerIndex = 1;
+        processAction(state, { type: "challenge", playerId: "p2" });
+
+        const legacy = JSON.parse(JSON.stringify(state)) as Record<
+            string,
+            unknown
+        >;
+        delete legacy.nextPalificoRound;
+        const legacyResult = legacy.lastChallengeResult as Record<
+            string,
+            unknown
+        >;
+        delete legacyResult.palificoRound;
+        delete legacyResult.revealedDiceByPlayer;
+
+        const restored = Schema.decodeUnknownSync(perudoStateSchema)(legacy);
+        expect(restored.phase).toBe("revealing");
+        expect(restored.nextPalificoRound).toBeUndefined();
+        const view = getPlayerView(restored, "p2");
+        expect(
+            view.players.find((player) => player.id === "p1")?.dice,
+        ).toEqual(restored.players[0].dice);
     });
 });

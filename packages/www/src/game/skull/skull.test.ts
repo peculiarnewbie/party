@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getPlayerView } from "./views";
-import { initGame, processAction } from "./engine";
+import { endGameByHost, initGame, processAction, removePlayer } from "./engine";
 import type { ShuffleHand } from "./engine";
 import type { DiscType, SkullEngineResult, SkullState } from "./types";
 
@@ -438,5 +438,41 @@ describe("skull engine", () => {
             "attempt_succeeded",
             "game_over",
         ]);
+    });
+
+    it("collects mats back to hands when a player leaves mid-auction", () => {
+        const state = createState("p1");
+        reachBuildingPhase(state);
+        play(state, "p1", "flower");
+        play(state, "p2", "flower");
+        state.phase = "auction";
+        state.highestBid = 2;
+        state.highestBidderId = "p1";
+
+        removePlayer(state, "p3");
+
+        expect(state.phase).toBe("turn_prep");
+        expect(state.players).toHaveLength(2);
+        for (const player of state.players) {
+            expect(player.mat).toEqual([]);
+            expect(player.hand).toHaveLength(4);
+        }
+    });
+
+    it("clears stale auction bids when the host ends the game", () => {
+        const state = createState("p1");
+        state.phase = "auction";
+        state.highestBid = 2;
+        state.highestBidderId = "p1";
+
+        const result = endGameByHost(state);
+
+        expect(result).toMatchObject({
+            type: "game_over",
+            reason: "host_ended",
+        });
+        expect(state.phase).toBe("game_over");
+        expect(state.highestBid).toBeNull();
+        expect(state.highestBidderId).toBeNull();
     });
 });

@@ -727,6 +727,7 @@ export function removePlayer(state: SkullState, playerId: string) {
         state.phase === "penalty" ||
         state.phase === "next_starter"
     ) {
+        collectMatsBackToHands(state);
         startNextRound(
             state,
             getNextPlayerId(state, removedPlayer.id) ?? state.players[0]!.id,
@@ -755,6 +756,18 @@ export function removePlayer(state: SkullState, playerId: string) {
         }
     }
 
+    if (state.phase === "turn_prep") {
+        const activePlayers = state.players.filter((player) => !player.eliminated);
+        if (
+            activePlayers.length > 0 &&
+            activePlayers.every((player) =>
+                state.playersWhoPlacedOpeningDisc.includes(player.id),
+            )
+        ) {
+            state.phase = "building";
+        }
+    }
+
     return null;
 }
 
@@ -762,6 +775,8 @@ export function endGameByHost(
     state: SkullState,
 ): Extract<SkullResult, { type: "game_over" }> {
     state.phase = "game_over";
+    state.highestBid = null;
+    state.highestBidderId = null;
     state.attempt = null;
     state.penaltyPlayerId = null;
     state.penaltyChooserId = null;

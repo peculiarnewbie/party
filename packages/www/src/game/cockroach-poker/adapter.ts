@@ -54,6 +54,7 @@ export const cockroachPokerModule = defineGame({
     prefix: "cockroach_poker",
     stateSchema: cockroachPokerStateSchema,
     actions: cockroachPokerActions,
+    staleGuard: true,
     init: (players, ctx) =>
         initGame([...players], (items) => ctx.rng.shuffle(items)),
     reduce: (state, action, ctx) => {

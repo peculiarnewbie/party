@@ -47,30 +47,43 @@ export const ActionControls: Component<{
         if (action === "raise") return "Raise";
         return "Bet";
     };
+    const committedAmount = () => props.committed ?? 0;
+    const minTotal = () => {
+        if (props.minBetOrRaise === null) return null;
+        return betRaiseAction() === "raise"
+            ? committedAmount() + props.minBetOrRaise
+            : props.minBetOrRaise;
+    };
+    const maxTotal = () =>
+        betRaiseAction() === "raise"
+            ? committedAmount() + props.maxBet
+            : props.maxBet;
     const canSubmitBetRaise = () => {
         const action = betRaiseAction();
         if (!action) return false;
-        if (props.minBetOrRaise === null) return false;
-        return parsedAmount() >= props.minBetOrRaise;
+        const min = minTotal();
+        if (min === null) return false;
+        const amount = parsedAmount();
+        return amount >= min && amount <= maxTotal();
     };
     const clamp = (value: number) =>
         Math.max(
-            props.minBetOrRaise ?? 0,
-            Math.min(props.maxBet || value, Math.round(value)),
+            minTotal() ?? 0,
+            Math.min(maxTotal() || value, Math.round(value)),
         );
     const adjustAmount = (delta: number) => {
         const next = Math.max(
             0,
-            Math.min(props.maxBet, parsedAmount() + delta),
+            Math.min(maxTotal(), parsedAmount() + delta),
         );
         props.setAmount(String(next));
     };
     const presets = () => {
         const pot = props.pot ?? 0;
-        const currentBet = (props.committed ?? 0) + props.callAmount;
+        const currentBet = committedAmount() + props.callAmount;
         const potAfterCall = pot + props.callAmount;
         return [
-            { id: "min", label: "Min", value: props.minBetOrRaise ?? 0 },
+            { id: "min", label: "Min", value: minTotal() ?? 0 },
             {
                 id: "half",
                 label: "½ Pot",
@@ -91,9 +104,7 @@ export const ActionControls: Component<{
     const submitBetRaise = () => {
         const action = betRaiseAction();
         if (!action) return;
-        const value = Number(props.amount);
-        if (!Number.isFinite(value)) return;
-        props.onAction(action, value);
+        props.onAction(action, Math.trunc(parsedAmount()));
     };
 
     return (
@@ -178,8 +189,8 @@ export const ActionControls: Component<{
                         <input
                             type="range"
                             aria-label="Bet amount"
-                            min={props.minBetOrRaise ?? 0}
-                            max={props.maxBet || 0}
+                            min={minTotal() ?? 0}
+                            max={maxTotal() || 0}
                             step={5}
                             value={parsedAmount()}
                             disabled={props.minBetOrRaise === null}
@@ -201,7 +212,7 @@ export const ActionControls: Component<{
                             data-testid="poker-amount-input"
                             aria-label="Amount"
                             min={0}
-                            max={props.maxBet || undefined}
+                            max={maxTotal() || undefined}
                             value={props.amount}
                             onInput={(event) =>
                                 props.setAmount(event.currentTarget.value)

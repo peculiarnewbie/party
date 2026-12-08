@@ -158,6 +158,26 @@ export const rpsModule = defineGame({
             return { ok: false, error: "host_only" };
         }
 
+        if (state.phase === "tournament_over") {
+            return { ok: false, error: "tournament_over" };
+        }
+
+        const round = getCurrentRound(state);
+        const roundInProgress =
+            round?.matches.some(
+                (match) =>
+                    match.throws.length > 0 ||
+                    match.player1Wins > 0 ||
+                    match.player2Wins > 0 ||
+                    match.player1HasThrown === true ||
+                    match.player2HasThrown === true ||
+                    match.player1Choice !== null ||
+                    match.player2Choice !== null,
+            ) ?? false;
+        if (roundInProgress) {
+            return { ok: false, error: "best_of_locked" };
+        }
+
         const next = structuredClone(state);
         next.bestOf = action.data.bestOf;
         const effects: RpsResult[] = [

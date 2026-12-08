@@ -184,7 +184,10 @@ export const messageTypes = [
 export type MessageType = (typeof messageTypes)[number];
 
 const playerNameSchema = Schema.String.check(Schema.isMaxLength(40));
-const joinedPlayerNameSchema = playerNameSchema.check(Schema.isMinLength(1));
+const joinedPlayerNameSchema = playerNameSchema.check(
+    Schema.isMinLength(1),
+    Schema.isPattern(/\S/),
+);
 const sessionTokenSchema = Schema.String.check(
     Schema.isBetweenLength(43, 43),
     Schema.isPattern(/^[A-Za-z0-9_-]+$/),
@@ -669,12 +672,25 @@ export const server = (state: GameState) => {
                 return { kind: "none" };
             }
 
-            const participant = s.getGameParticipant(playerId);
-            if (!participant || participant.status === "left_game") {
+            let participant = s.getGameParticipant(playerId);
+            if (!participant) {
+                const isLateJoinGame =
+                    state.activeGameType === "poker" ||
+                    state.activeGameType === "backwards_poker";
+                const isRoomPlayer = state.players.some(
+                    (player) => player.id === playerId,
+                );
+                if (!isLateJoinGame || !isRoomPlayer) {
+                    return { kind: "none" };
+                }
+                participant = { playerId, status: "left_game" };
+                state.gameParticipants.push(participant);
+            } else if (participant.status === "left_game") {
                 return { kind: "none" };
+            } else {
+                participant.status = "left_game";
             }
 
-            participant.status = "left_game";
             maybeBroadcastRoomState();
             return {
                 kind: "leave_game",

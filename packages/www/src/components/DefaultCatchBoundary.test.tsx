@@ -72,9 +72,9 @@ describe("DefaultCatchBoundary", () => {
         expect(mockInvalidate).toHaveBeenCalledTimes(1);
     });
 
-    it("shows Go Back (not Home) for non-root routes, triggering history.back", () => {
+    it("shows both Home and Go Back for non-root routes, Go Back triggering history.back", () => {
         mockIsRoot.mockReturnValue(false);
-        const { getByText, queryByText } = render(() => (
+        const { getByText } = render(() => (
             <DefaultCatchBoundary
                 error={new Error("x")}
                 reset={() => {}}
@@ -82,15 +82,15 @@ describe("DefaultCatchBoundary", () => {
             />
         ));
         expect(getByText(/go back/i)).toBeInTheDocument();
-        expect(queryByText(/^home$/i)).toBeNull();
+        expect(getByText(/^home$/i)).toBeInTheDocument();
         fireEvent.click(getByText(/go back/i));
         flush();
         expect(backSpy).toHaveBeenCalledTimes(1);
     });
 
-    it("shows Home (not Go Back) at the root route", () => {
+    it("shows both Home and Go Back at the root route", () => {
         mockIsRoot.mockReturnValue(true);
-        const { getByText, queryByText } = render(() => (
+        const { getByText } = render(() => (
             <DefaultCatchBoundary
                 error={new Error("x")}
                 reset={() => {}}
@@ -98,6 +98,6 @@ describe("DefaultCatchBoundary", () => {
             />
         ));
         expect(getByText(/^home$/i)).toBeInTheDocument();
-        expect(queryByText(/go back/i)).toBeNull();
+        expect(getByText(/go back/i)).toBeInTheDocument();
     });
 });

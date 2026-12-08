@@ -34,6 +34,15 @@ const challengeResultSchema = Schema.Struct({
     actualCount: Schema.mutableKey(Schema.Number),
     loserId: Schema.mutableKey(Schema.String),
     loserNewCount: Schema.mutableKey(Schema.Number),
+    palificoRound: Schema.optionalKey(Schema.mutableKey(Schema.Boolean)),
+    revealedDiceByPlayer: Schema.optionalKey(
+        Schema.mutableKey(
+            Schema.Record(
+                Schema.String,
+                Schema.mutable(Schema.Array(faceValueSchema)),
+            ),
+        ),
+    ),
 });
 
 const perudoPlayerStateSchema = Schema.Struct({
@@ -62,6 +71,7 @@ export const perudoStateSchema = Schema.Struct({
     ),
     totalDiceInPlay: Schema.mutableKey(Schema.Number),
     revealTimerActive: Schema.mutableKey(Schema.Boolean),
+    nextPalificoRound: Schema.optionalKey(Schema.mutableKey(Schema.Boolean)),
 });
 
 const perudoPlayerInfoSchema = Schema.Struct({

@@ -4,7 +4,6 @@ import {
     createSignal,
     For,
     Show,
-    onCleanup,
     untrack,
 } from "solid-js";
 import { TableButton } from "~/components/casino";
@@ -17,6 +16,7 @@ import { YahtzeeScorecard } from "./yahtzee-scorecard";
 import type { Dice, ScoringCategory } from "~/game/yahtzee";
 import type { YahtzeeConnection } from "~/game/yahtzee/connection";
 import type { PartyLayout } from "~/components/party-layout-controls";
+import { createActionLock } from "~/game/use-action-lock";
 
 export function YahtzeeRoom(props: {
     roomId: string;
@@ -29,12 +29,12 @@ export function YahtzeeRoom(props: {
     initialLayout?: PartyLayout;
 }) {
     const view = () => props.connection.view();
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
+    );
     const [category, setCategory] = createSignal<ScoringCategory | null>(null);
     const [claimedDice, setClaimedDice] = createSignal<Dice>([1, 1, 1, 1, 1]);
-    const [error, setError] = createSignal<string | null>(null);
-    createEffect(view, () => {
-        setError(null);
-    });
     let seed = "";
     createEffect(view, (current) =>
         untrack(() => {
@@ -61,11 +61,6 @@ export function YahtzeeRoom(props: {
                             calculateScore(current.dice, a),
                     )[0] ?? null,
                 );
-        }),
-    );
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "yahtzee:error") setError(event.data.message);
         }),
     );
     const name = (id: string) =>
@@ -129,7 +124,7 @@ export function YahtzeeRoom(props: {
             <main
                 class={`mx-auto space-y-4 p-3 pb-6 ${phone() ? "max-w-lg" : "max-w-5xl"}`}
             >
-                <Show when={error()}>
+                <Show when={props.connection.error()}>
                     {(message) => (
                         <p
                             role="alert"
@@ -139,7 +134,17 @@ export function YahtzeeRoom(props: {
                         </p>
                     )}
                 </Show>
-                <Show when={view()}>
+                <Show
+                    when={view()}
+                    fallback={
+                        <p
+                            role="status"
+                            class="border-3 border-ink bg-cream p-3 shadow-ink font-bebas text-xl"
+                        >
+                            LOADING GAME...
+                        </p>
+                    }
+                >
                     {(current) => (
                         <>
                             <Show when={current().phase !== "game_over"}>
@@ -231,11 +236,14 @@ export function YahtzeeRoom(props: {
                                         <TableButton
                                             class="mt-2 w-full"
                                             tone="sun"
+                                            disabled={actionLock.pending()}
                                             onClick={() =>
-                                                props.connection.send({
-                                                    type: "yahtzee:roll",
-                                                    data: {},
-                                                })
+                                                actionLock.run(() =>
+                                                    props.connection.send({
+                                                        type: "yahtzee:roll",
+                                                        data: {},
+                                                    }),
+                                                )
                                             }
                                             testId="yahtzee-roll-button"
                                         >
@@ -255,7 +263,13 @@ export function YahtzeeRoom(props: {
                                     </Show>
                                 </section>
                             </Show>
-                            <Show when={current().pendingClaim}>
+                            <Show
+                                when={
+                                    current().phase !== "game_over"
+                                        ? current().pendingClaim
+                                        : null
+                                }
+                            >
                                 {(claim) => (
                                     <section
                                         class="border-3 border-ink bg-sun p-3 shadow-ink"
@@ -291,24 +305,30 @@ export function YahtzeeRoom(props: {
                                             <div class="mt-4 grid grid-cols-2 gap-3">
                                                 <TableButton
                                                     tone="teal"
+                                                    disabled={actionLock.pending()}
                                                     testId="yahtzee-believe-button"
                                                     onClick={() =>
-                                                        props.connection.send({
-                                                            type: "yahtzee:accept_claim",
-                                                            data: {},
-                                                        })
+                                                        actionLock.run(() =>
+                                                            props.connection.send({
+                                                                type: "yahtzee:accept_claim",
+                                                                data: {},
+                                                            }),
+                                                        )
                                                     }
                                                 >
                                                     BELIEVE
                                                 </TableButton>
                                                 <TableButton
                                                     tone="tomato"
+                                                    disabled={actionLock.pending()}
                                                     testId="yahtzee-liar-button"
                                                     onClick={() =>
-                                                        props.connection.send({
-                                                            type: "yahtzee:challenge_claim",
-                                                            data: {},
-                                                        })
+                                                        actionLock.run(() =>
+                                                            props.connection.send({
+                                                                type: "yahtzee:challenge_claim",
+                                                                data: {},
+                                                            }),
+                                                        )
                                                     }
                                                 >
                                                     LIAR!
@@ -318,12 +338,7 @@ export function YahtzeeRoom(props: {
                                     </section>
                                 )}
                             </Show>
-                            <Show
-                                when={
-                                    current().phase !== "game_over" &&
-                                    current().lastTurnReveal
-                                }
-                            >
+                            <Show when={current().lastTurnReveal}>
                                 {(reveal) => (
                                     <section
                                         class="border-3 border-ink bg-cream p-3 shadow-ink"
@@ -476,15 +491,18 @@ export function YahtzeeRoom(props: {
                                         {(cat) => (
                                             <TableButton
                                                 class="mt-3 w-full"
+                                                disabled={actionLock.pending()}
                                                 onClick={() =>
-                                                    props.connection.send({
-                                                        type: "yahtzee:claim",
-                                                        data: {
-                                                            category: cat(),
-                                                            claimedDice:
-                                                                claimedDice(),
-                                                        },
-                                                    })
+                                                    actionLock.run(() =>
+                                                        props.connection.send({
+                                                            type: "yahtzee:claim",
+                                                            data: {
+                                                                category: cat(),
+                                                                claimedDice:
+                                                                    claimedDice(),
+                                                            },
+                                                        }),
+                                                    )
                                                 }
                                             >
                                                 SEND CLAIM ·{" "}
@@ -551,7 +569,9 @@ export function YahtzeeRoom(props: {
                                 myId={props.playerId}
                                 phone={phone()}
                                 canChoose={
-                                    current().canScore || current().canClaim
+                                    (current().canScore ||
+                                        current().canClaim) &&
+                                    !actionLock.pending()
                                 }
                                 potentialScores={
                                     current().canClaim
@@ -563,10 +583,12 @@ export function YahtzeeRoom(props: {
                                 onChoose={(cat) =>
                                     current().canClaim
                                         ? setCategory(cat)
-                                        : props.connection.send({
-                                              type: "yahtzee:score",
-                                              data: { category: cat },
-                                          })
+                                        : actionLock.run(() =>
+                                              props.connection.send({
+                                                  type: "yahtzee:score",
+                                                  data: { category: cat },
+                                              }),
+                                          )
                                 }
                             />
                         </>

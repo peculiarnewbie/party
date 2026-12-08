@@ -54,6 +54,10 @@ export function GoFishStatus(props: { view: GoFishTableView }) {
         const current = result();
         return current?.type === "go_fish" ? current : null;
     };
+    const noCardDrawn = () => {
+        const current = drawn();
+        return current !== null && current.drewCard === false;
+    };
     return (
         <section
             data-testid="go-fish-status"
@@ -64,7 +68,7 @@ export function GoFishStatus(props: { view: GoFishTableView }) {
                 fallback={
                     <>
                         <FishArt />
-                        <Show when={drawn()}>
+                        <Show when={drawn() && !noCardDrawn()}>
                             <TableCard
                                 card={null}
                                 class="w-10"
@@ -127,7 +131,11 @@ export function GoFishStatus(props: { view: GoFishTableView }) {
                 }
             >
                 <span class="font-bebas text-lg">
-                    {drawn()?.drewAskedRank ? "MATCH · GO AGAIN" : "CARD DRAWN"}
+                    {drawn()?.drewAskedRank
+                        ? "MATCH · GO AGAIN"
+                        : noCardDrawn()
+                          ? "PILE EMPTY"
+                          : "CARD DRAWN"}
                 </span>
             </Show>
         </section>

@@ -17,6 +17,7 @@ import type {
 import type { RpsChoice, BestOf } from "~/game/rps";
 import { getRoundLabel } from "~/game/rps";
 import type { RpsConnection } from "~/game/rps/connection";
+import { createActionLock } from "~/game/use-action-lock";
 
 interface RpsRoomProps {
     roomId: string;
@@ -35,13 +36,31 @@ const CHOICE_LABEL: Record<RpsChoice, string> = {
 
 export const RpsRoom: Component<RpsRoomProps> = (props) => {
     const gameView = () => props.connection.view();
+    const actionLock = createActionLock(
+        gameView,
+        () => props.connection.error(),
+    );
     const [announcement, setAnnouncement] = createSignal<string | null>(null);
     const [announcementKey, setAnnouncementKey] = createSignal(0);
 
+    let showTimer: ReturnType<typeof setTimeout> | undefined;
+    let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearAnnouncementTimers = () => {
+        if (showTimer !== undefined) clearTimeout(showTimer);
+        if (dismissTimer !== undefined) clearTimeout(dismissTimer);
+        showTimer = undefined;
+        dismissTimer = undefined;
+    };
+    onCleanup(clearAnnouncementTimers);
+
     const showAnnouncement = (text: string) => {
+        clearAnnouncementTimers();
         setAnnouncement(null);
         setAnnouncementKey((k) => k + 1);
-        setTimeout(() => setAnnouncement(text), 30);
+        showTimer = setTimeout(() => {
+            setAnnouncement(text);
+            dismissTimer = setTimeout(() => setAnnouncement(null), 3000);
+        }, 30);
     };
 
     const playerName = (id: string) => {
@@ -82,11 +101,15 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
     );
 
     const throwChoice = (choice: RpsChoice) => {
-        props.connection.send({ type: "rps:throw", data: { choice } });
+        actionLock.run(() =>
+            props.connection.send({ type: "rps:throw", data: { choice } }),
+        );
     };
 
     const nextRound = () => {
-        props.connection.send({ type: "rps:next_round", data: {} });
+        actionLock.run(() =>
+            props.connection.send({ type: "rps:next_round", data: {} }),
+        );
     };
 
     const setBestOf = (bo: BestOf) => {
@@ -111,6 +134,21 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
     const hasBye = createMemo(() => {
         const round = currentRoundView();
         return round?.byePlayer?.id === props.playerId;
+    });
+
+    const bestOfDisabled = createMemo(() => {
+        if (phase() === "tournament_over") return true;
+        const round = currentRoundView();
+        return (
+            round?.matches.some(
+                (match) =>
+                    match.throws.length > 0 ||
+                    match.player1Wins > 0 ||
+                    match.player2Wins > 0 ||
+                    match.myChoice !== null ||
+                    match.opponentHasThrown,
+            ) ?? false
+        );
     });
 
     const isEliminated = createMemo(() => {
@@ -156,9 +194,10 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                         <BestOfSelector
                             current={bestOf()}
                             onChange={setBestOf}
+                            disabled={bestOfDisabled()}
                         />
                     </Show>
-                    <Show when={props.isHost}>
+                    <Show when={props.isHost && phase() !== "tournament_over"}>
                         <button
                             data-testid="rps-end-button"
                             class="font-bebas text-[.7rem] tracking-[.15em] text-[#c0261a] border border-[#c0261a]/40 px-2 py-0.5 hover:bg-[#c0261a]/10 transition-colors"
@@ -181,8 +220,33 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                 </div>
             </Show>
 
+            <Show when={props.connection.error()}>
+                {(message) => (
+                    <p
+                        role="alert"
+                        class="mx-4 mt-2 border border-[#c0261a]/60 bg-[#c0261a]/10 px-4 py-2 text-center font-karla text-sm text-[#e8a09a]"
+                    >
+                        {message()}
+                    </p>
+                )}
+            </Show>
+
             <div class="flex-1 px-4 py-4 flex flex-col gap-4 overflow-y-auto">
-                <Switch>
+                <Switch
+                    fallback={
+                        <p
+                            role="status"
+                            class="py-8 text-center font-bebas text-[.8rem] tracking-[.18em] text-[#e8e0d0]/50 animate-pulse"
+                        >
+                            <Show
+                                when={gameView()}
+                                fallback="LOADING..."
+                            >
+                                WAITING FOR YOUR MATCH...
+                            </Show>
+                        </p>
+                    }
+                >
                     <Match when={phase() === "tournament_over" && gameView()}>
                         <TournamentOverScreen
                             view={gameView()!}
@@ -201,6 +265,7 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                             playerName={playerName}
                             isHost={props.isHost}
                             onNextRound={nextRound}
+                            disabled={actionLock.pending()}
                         />
                     </Match>
                     <Match
@@ -214,6 +279,7 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                             match={myMatch()!}
                             playerId={props.playerId ?? ""}
                             bestOf={bestOf()}
+                            disabled={actionLock.pending()}
                             onThrow={throwChoice}
                             lastThrow={lastThrow()}
                             roundLabel={getRoundLabel(
@@ -252,13 +318,15 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
 function BestOfSelector(props: {
     current: BestOf;
     onChange: (bo: BestOf) => void;
+    disabled?: boolean;
 }) {
     return (
         <div class="flex gap-1">
             <For each={[1, 3, 5] as BestOf[]}>
                 {(bo) => (
                     <button
-                        class={`font-bebas text-[.65rem] tracking-[.1em] px-2 py-0.5 transition-all ${
+                        disabled={props.disabled}
+                        class={`font-bebas text-[.65rem] tracking-[.1em] px-2 py-0.5 transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                             props.current === bo
                                 ? "bg-[#e8c547] text-[#12121e]"
                                 : "text-[#e8e0d0]/50 border border-[#e8e0d0]/20 hover:border-[#e8c547]/40"
@@ -277,6 +345,7 @@ function ActiveMatchScreen(props: {
     match: RpsMatchView;
     playerId: string;
     bestOf: BestOf;
+    disabled?: boolean;
     onThrow: (choice: RpsChoice) => void;
     lastThrow: RpsThrowView | null;
     roundLabel: string;
@@ -385,7 +454,8 @@ function ActiveMatchScreen(props: {
                             {(choice) => (
                                 <button
                                     data-testid={`rps-throw-${choice}`}
-                                    class="font-bebas text-[1.1rem] tracking-[.1em] bg-[#e8c547] text-[#12121e] border-2 border-[#12121e] px-5 py-3 shadow-[3px_3px_0_#2a2a4e] transition-all hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#2a2a4e] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
+                                    disabled={props.disabled}
+                                    class="font-bebas text-[1.1rem] tracking-[.1em] bg-[#e8c547] text-[#12121e] border-2 border-[#12121e] px-5 py-3 shadow-[3px_3px_0_#2a2a4e] transition-all hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#2a2a4e] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-40 disabled:cursor-not-allowed"
                                     onClick={() => props.onThrow(choice)}
                                 >
                                     {CHOICE_LABEL[choice]}
@@ -503,6 +573,7 @@ function RoundResultsScreen(props: {
     round: RpsRoundView;
     playerName: (id: string) => string;
     isHost: boolean;
+    disabled?: boolean;
     onNextRound: () => void;
 }) {
     return (
@@ -532,7 +603,8 @@ function RoundResultsScreen(props: {
             >
                 <button
                     data-testid="rps-next-round-button"
-                    class="font-bebas text-[1rem] tracking-[.14em] bg-[#e8c547] text-[#12121e] border-2 border-[#12121e] px-8 py-3 shadow-[3px_3px_0_#2a2a4e] transition-all hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#2a2a4e] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none mt-2"
+                    disabled={props.disabled}
+                    class="font-bebas text-[1rem] tracking-[.14em] bg-[#e8c547] text-[#12121e] border-2 border-[#12121e] px-8 py-3 shadow-[3px_3px_0_#2a2a4e] transition-all hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#2a2a4e] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none mt-2 disabled:opacity-40 disabled:cursor-not-allowed"
                     onClick={props.onNextRound}
                 >
                     NEXT ROUND
@@ -629,7 +701,7 @@ function BracketDisplay(props: {
                             <div class="space-y-1">
                                 <For each={round.matches}>
                                     {(match) => {
-                                        const isMyMatch =
+                                        const isMyMatch = () =>
                                             match.player1.id ===
                                                 props.playerId ||
                                             match.player2.id ===
@@ -637,7 +709,7 @@ function BracketDisplay(props: {
                                         return (
                                             <div
                                                 class={`flex items-center gap-2 px-3 py-1.5 rounded text-[.8rem] ${
-                                                    isMyMatch
+                                                    isMyMatch()
                                                         ? "bg-[#e8c547]/10 border border-[#e8c547]/20"
                                                         : "bg-[#1a1a2e]/50"
                                                 }`}

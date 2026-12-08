@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { initGame, processAction, removePlayer } from "./engine";
+import { getFunFactsTableView } from "./table-view";
 import type { FunFactsState } from "./types";
+import { getPlayerView, getPlayerViewFromTable } from "./views";
 
 const PLAYERS = [
     { id: "p1", name: "Alice" },
@@ -455,5 +457,107 @@ describe("removePlayer", () => {
         const state = makeGame();
         const result = removePlayer(state, "nonexistent");
         expect(result).toBeNull();
+    });
+
+    function setupPlacingState(): FunFactsState {
+        const state = makeGame();
+        state.answers = { p1: 1, p2: 2, p3: 3 };
+        state.phase = "placing";
+        state.placingOrder = ["p1", "p2", "p3"];
+        state.placedArrows = ["p1"];
+        state.currentPlacerIndex = 1;
+        return state;
+    }
+
+    it("transitions to reveal when the last placer leaves", () => {
+        const state = setupPlacingState();
+        state.placedArrows = ["p1", "p2"];
+        state.currentPlacerIndex = 2;
+
+        const result = removePlayer(state, "p3");
+
+        expect(result?.type).toBe("round_revealed");
+        expect(state.phase).toBe("reveal");
+        expect(state.lastRoundResult?.placedOrder).toEqual(["p1", "p2"]);
+    });
+
+    it("keeps the final placer current when an earlier placer leaves", () => {
+        const state = setupPlacingState();
+        state.placedArrows = ["p1", "p2"];
+        state.currentPlacerIndex = 2;
+
+        const result = removePlayer(state, "p1");
+
+        expect(result).toBeNull();
+        expect(state.phase).toBe("placing");
+        expect(state.currentPlacerIndex).toBe(1);
+        expect(state.placingOrder[state.currentPlacerIndex]).toBe("p3");
+
+        const placed = processAction(state, {
+            type: "place_arrow",
+            playerId: "p3",
+            position: 1,
+        });
+        expect(placed.type).toBe("round_revealed");
+        expect(state.phase).toBe("reveal");
+    });
+
+    it("advances to the next placer when the current placer leaves", () => {
+        const state = setupPlacingState();
+
+        const result = removePlayer(state, "p2");
+
+        expect(result).toBeNull();
+        expect(state.phase).toBe("placing");
+        expect(state.placingOrder).toEqual(["p1", "p3"]);
+        expect(state.placingOrder[state.currentPlacerIndex]).toBe("p3");
+    });
+});
+
+describe("game_over answer privacy", () => {
+    it("keeps placed answers hidden when the host ended before reveal", () => {
+        const state = makeGame();
+        state.phase = "game_over";
+        state.lastRoundResult = null;
+        state.answers = { p1: 42, p2: 7 };
+        state.placedArrows = ["p1", "p2"];
+        state.placingOrder = ["p1", "p2", "p3"];
+
+        const view = getPlayerView(state, "p2");
+        expect(view.placedArrows.map((arrow) => arrow.answer)).toEqual([
+            null,
+            null,
+        ]);
+
+        const tableView = getPlayerViewFromTable(
+            state,
+            "p2",
+            getFunFactsTableView(state),
+        );
+        expect(tableView.placedArrows.map((arrow) => arrow.answer)).toEqual([
+            null,
+            null,
+        ]);
+    });
+
+    it("shows placed answers after a completed round at game over", () => {
+        const state = makeGame();
+        state.phase = "game_over";
+        state.answers = { p1: 42, p2: 7 };
+        state.placedArrows = ["p1", "p2"];
+        state.placingOrder = ["p1", "p2"];
+        state.lastRoundResult = {
+            question: "Q?",
+            placedOrder: ["p1", "p2"],
+            answers: { p1: 42, p2: 7 },
+            correctArrows: ["p1", "p2"],
+            removedArrows: [],
+            pointsEarned: 2,
+        };
+
+        const view = getPlayerView(state, "p2");
+        expect(view.placedArrows.map((arrow) => arrow.answer)).toEqual([
+            42, 7,
+        ]);
     });
 });

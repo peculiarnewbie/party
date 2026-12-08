@@ -39,7 +39,9 @@ export function getPlayerViewFromTable(
               playerId: id,
               playerName: getPlayerName(state, id),
               answer:
-                  state.phase === "reveal" || state.phase === "game_over"
+                  state.phase === "reveal" ||
+                  (state.phase === "game_over" &&
+                      state.lastRoundResult !== null)
                       ? (state.answers[id] ?? null)
                       : null,
           }));
@@ -97,7 +99,7 @@ export function getPlayerView(
 
     const showAnswers =
         state.phase === "reveal" ||
-        state.phase === "game_over";
+        (state.phase === "game_over" && state.lastRoundResult !== null);
 
     const placedArrows: PlacedArrowView[] = state.placedArrows.map((id) => ({
         playerId: id,

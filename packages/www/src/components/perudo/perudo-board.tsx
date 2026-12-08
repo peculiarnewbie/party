@@ -4,11 +4,17 @@ import { PerudoCup, PerudoDie } from "./perudo-art";
 import type { PerudoTableView } from "~/game/perudo/table-view";
 
 export function PerudoBoard(props: { view: PerudoTableView; large?: boolean }) {
-    const reveal = () => props.view.phase === "revealing";
+    const reveal = () =>
+        props.view.phase === "revealing" ||
+        (props.view.phase === "game_over" &&
+            props.view.lastChallengeResult !== null);
+    const challengedPalificoRound = () =>
+        props.view.lastChallengeResult?.palificoRound ??
+        props.view.palificoRound;
     const matched = (face: number) =>
         reveal() &&
         (face === props.view.lastChallengeResult?.bid.faceValue ||
-            (face === 1 && !props.view.palificoRound));
+            (face === 1 && !challengedPalificoRound()));
     return (
         <div
             class={`grid gap-4 ${props.large ? "grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))]" : "grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))]"}`}
@@ -43,7 +49,13 @@ export function PerudoBoard(props: { view: PerudoTableView; large?: boolean }) {
                                 </p>
                             </div>
                         </div>
-                        <Show when={!player().eliminated}>
+                        <Show
+                            when={
+                                !player().eliminated ||
+                                (reveal() &&
+                                    (player().dice?.length ?? 0) > 0)
+                            }
+                        >
                             <Show
                                 when={reveal() && player().dice}
                                 fallback={
@@ -117,11 +129,8 @@ export function PerudoStatus(props: {
             class="table-mat space-y-3 border-3 border-ink bg-navy p-3 text-cream shadow-ink"
         >
             <Show
-                when={props.view.phase === "game_over"}
+                when={result() || props.view.phase === "game_over"}
                 fallback={
-                    <Show
-                        when={result()}
-                        fallback={
                             <>
                                 <Show
                                     when={props.view.currentBid}
@@ -208,9 +217,10 @@ export function PerudoStatus(props: {
                                     )}
                                 </Show>
                             </>
-                        }
-                    >
-                        {(challenge) => (
+                }
+            >
+                <Show when={result()}>
+                    {(challenge) => (
                             <div
                                 data-testid={
                                     props.display
@@ -263,17 +273,20 @@ export function PerudoStatus(props: {
                                 </div>
                             </div>
                         )}
+                </Show>
+                <Show when={props.view.phase === "game_over"}>
+                    <span class="font-bebas text-sm tracking-wide">
+                        GAME OVER
+                    </span>
+                    <h2
+                        class={`break-words font-bebas ${props.display ? "text-6xl" : "text-4xl"}`}
+                    >
+                        {props.view.winners?.map(name).join(" & ") ||
+                            "GAME ENDED"}
+                    </h2>
+                    <Show when={props.view.winners?.length}>
+                        <span class="font-bebas text-lg text-sun">WINNER</span>
                     </Show>
-                }
-            >
-                <span class="font-bebas text-sm tracking-wide">GAME OVER</span>
-                <h2
-                    class={`break-words font-bebas ${props.display ? "text-6xl" : "text-4xl"}`}
-                >
-                    {props.view.winners?.map(name).join(" & ") || "GAME ENDED"}
-                </h2>
-                <Show when={props.view.winners?.length}>
-                    <span class="font-bebas text-lg text-sun">WINNER</span>
                 </Show>
             </Show>
             <div

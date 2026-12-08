@@ -18,6 +18,7 @@ export function createCardPlacementMotion(
     let placed = initial.placements.length;
     const templates = new Map<number, HTMLElement>();
     const flights = new Set<() => void>();
+    const flightByTarget = new Map<HTMLElement, () => void>();
     const cancelFlights = () => {
         for (const finish of flights) finish();
     };
@@ -76,7 +77,10 @@ export function createCardPlacementMotion(
 
                 const animations: Animation[] = [];
                 const ghosts: HTMLElement[] = [];
+                let finished = false;
                 const finish = () => {
+                    if (finished) return;
+                    finished = true;
                     for (const animation of animations) {
                         animation.onfinish = null;
                         animation.oncancel = null;
@@ -90,7 +94,12 @@ export function createCardPlacementMotion(
                     target.style.transformOrigin = "";
                     delete target.dataset.sixNimmtFlight;
                     flights.delete(finish);
+                    if (flightByTarget.get(target) === finish) {
+                        flightByTarget.delete(target);
+                    }
                 };
+                flightByTarget.get(target)?.();
+                flightByTarget.set(target, finish);
                 flights.add(finish);
                 source.style.opacity = ".35";
 

@@ -469,6 +469,22 @@ export function removePlayer(
     return null;
 }
 
+export function promoteHost(
+    state: HerdState,
+    newHostId: string,
+): HerdResult | null {
+    const wasGameOver = state.phase === "game_over";
+    const previousWinnerId = state.winnerId;
+    state.hostId = newHostId;
+    const result = removePlayer(state, newHostId);
+    if (wasGameOver) {
+        state.phase = "game_over";
+        state.winnerId = previousWinnerId;
+        return null;
+    }
+    return result;
+}
+
 export function endGameByHost(state: HerdState): HerdResult {
     state.phase = "game_over";
 

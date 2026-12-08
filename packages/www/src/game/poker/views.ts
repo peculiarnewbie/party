@@ -16,12 +16,40 @@ export type PokerVisibilityMode = "standard" | "backwards";
 
 export type { PokerPlayerPublicView, PokerPlayerView };
 
+function getShowdownRevealedCards(
+    state: PokerState,
+): Map<string, PokerPlayerView["myHoleCards"]> {
+    const revealed = new Map<string, PokerPlayerView["myHoleCards"]>();
+    if (
+        state.street !== "showdown" &&
+        state.street !== "hand_over" &&
+        state.street !== "tournament_over"
+    ) {
+        return revealed;
+    }
+
+    for (const event of state.eventLog) {
+        if (event.type === "hand_started") break;
+        if (event.type !== "showdown") continue;
+        for (const hand of event.revealedHands ?? []) {
+            revealed.set(
+                hand.playerId,
+                hand.cards.map((card) => ({ ...card })),
+            );
+        }
+        break;
+    }
+
+    return revealed;
+}
+
 function getMyVisibleHoleCards(
     holeCards: PokerPlayerView["myHoleCards"],
     visibilityMode: PokerVisibilityMode,
+    revealedHoleCards?: PokerPlayerView["myHoleCards"],
 ): PokerPlayerView["myHoleCards"] {
     if (visibilityMode === "backwards") {
-        return [];
+        return revealedHoleCards ? [...revealedHoleCards] : [];
     }
 
     return [...holeCards];
@@ -58,6 +86,7 @@ export function getPlayerView(
         state.actingPlayerIndex === null
             ? null
             : state.players[state.actingPlayerIndex];
+    const showdownRevealed = getShowdownRevealedCards(state);
 
     const players: PokerPlayerPublicView[] = state.players.map(
         (player, index) => ({
@@ -69,13 +98,15 @@ export function getPlayerView(
             committedThisStreet: player.committedThisStreet,
             committedThisHand: player.committedThisHand,
             holeCardCount: player.holeCards.length,
-            visibleHoleCards: getSeatVisibleHoleCards(
-                viewerId,
-                player.id,
-                viewerIsSeated,
-                player.holeCards,
-                visibilityMode,
-            ),
+            visibleHoleCards: showdownRevealed.has(player.id)
+                ? [...showdownRevealed.get(player.id)!]
+                : getSeatVisibleHoleCards(
+                    viewerId,
+                    player.id,
+                    viewerIsSeated,
+                    player.holeCards,
+                    visibilityMode,
+                ),
             isDealer: index === state.dealerIndex,
             isSmallBlind: index === state.smallBlindIndex,
             isBigBlind: index === state.bigBlindIndex,
@@ -94,7 +125,11 @@ export function getPlayerView(
 
     return {
         myHoleCards: me
-            ? getMyVisibleHoleCards(me.holeCards, visibilityMode)
+            ? getMyVisibleHoleCards(
+                  me.holeCards,
+                  visibilityMode,
+                  viewerId ? showdownRevealed.get(viewerId) : undefined,
+              )
             : [],
         myHoleCardCount: me?.holeCards.length ?? 0,
         myStack: me?.stack ?? 0,

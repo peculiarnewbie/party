@@ -1,8 +1,9 @@
-import { createSignal, For, Show, onCleanup } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { TableButton, TableLayout, TablePanel } from "~/components/casino";
 import type { PartyLayout } from "~/components/party-layout-controls";
 import type { SixNimmtConnection } from "~/game/six-nimmt/connection";
+import { createActionLock } from "~/game/use-action-lock";
 import { colors, fonts } from "~/styles/tokens.stylex";
 import { SixNimmtBoard } from "./six-nimmt-board";
 import { NumberCard } from "./number-card";
@@ -13,18 +14,19 @@ export function SixNimmtRoom(props: {
     isHost: boolean;
     layout: PartyLayout;
     onReturnToLobby: () => void;
+    onEndGame?: () => void;
 }) {
     const view = () => props.connection.view();
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
+    );
     const [choice, setChoice] = createSignal<{
         round: number;
         turn: number;
         card: number;
     } | null>(null);
-    const [error, setError] = createSignal("");
     const [rules, setRules] = createSignal(false);
-    onCleanup(
-        props.connection.subscribe((event) => setError(event.data.message)),
-    );
     const chosen = () => {
         const c = choice();
         const v = view();
@@ -45,28 +47,29 @@ export function SixNimmtRoom(props: {
         const v = view();
         if (v) {
             setChoice({ round: v.round, turn: v.turn, card });
-            setError("");
         }
     };
     const lock = () => {
         const v = view();
         const card = chosen();
         if (v && card !== null) {
-            setError("");
-            props.connection.send({
-                type: "six_nimmt:lock",
-                data: { round: v.round, turn: v.turn, card },
-            });
+            actionLock.run(() =>
+                props.connection.send({
+                    type: "six_nimmt:lock",
+                    data: { round: v.round, turn: v.turn, card },
+                }),
+            );
         }
     };
     const chooseRow = (row: number) => {
         const v = view();
         if (v) {
-            setError("");
-            props.connection.send({
-                type: "six_nimmt:choose_row",
-                data: { round: v.round, turn: v.turn, row },
-            });
+            actionLock.run(() =>
+                props.connection.send({
+                    type: "six_nimmt:choose_row",
+                    data: { round: v.round, turn: v.turn, row },
+                }),
+            );
         }
     };
     return (
@@ -82,6 +85,22 @@ export function SixNimmtRoom(props: {
                         ? "Your private controls"
                         : "Avoid the sixth card"}
                 </span>
+                <Show
+                    when={
+                        props.isHost &&
+                        props.onEndGame &&
+                        view()?.stage.type !== "game_over"
+                    }
+                >
+                    <TableButton
+                        tone="tomato"
+                        size="compact"
+                        testId="six-nimmt-end"
+                        onClick={() => props.onEndGame?.()}
+                    >
+                        END
+                    </TableButton>
+                </Show>
                 <button
                     type="button"
                     onClick={() => setRules(true)}
@@ -156,7 +175,11 @@ export function SixNimmtRoom(props: {
                                     <TableButton
                                         testId="six-nimmt-lock"
                                         tone="tomato"
-                                        disabled={chosen() === null || locked()}
+                                        disabled={
+                                            chosen() === null ||
+                                            locked() ||
+                                            actionLock.pending()
+                                        }
                                         onClick={lock}
                                     >
                                         {locked()
@@ -213,12 +236,17 @@ export function SixNimmtRoom(props: {
                                     >
                                         <TableButton
                                             tone="tomato"
+                                            disabled={actionLock.pending()}
                                             testId="six-nimmt-next"
                                             onClick={() =>
-                                                props.connection.send({
-                                                    type: "six_nimmt:next_round",
-                                                    data: { round: v().round },
-                                                })
+                                                actionLock.run(() =>
+                                                    props.connection.send({
+                                                        type: "six_nimmt:next_round",
+                                                        data: {
+                                                            round: v().round,
+                                                        },
+                                                    }),
+                                                )
                                             }
                                         >
                                             Deal next hand
@@ -239,10 +267,15 @@ export function SixNimmtRoom(props: {
                                     Back to lobby
                                 </TableButton>
                             </Show>
-                            <Show when={error()}>
-                                <p role="alert" {...stylex.attrs(styles.error)}>
-                                    {error()}
-                                </p>
+                            <Show when={props.connection.error()}>
+                                {(message) => (
+                                    <p
+                                        role="alert"
+                                        {...stylex.attrs(styles.error)}
+                                    >
+                                        {message()}
+                                    </p>
+                                )}
                             </Show>
                         </div>
                     </TableLayout>

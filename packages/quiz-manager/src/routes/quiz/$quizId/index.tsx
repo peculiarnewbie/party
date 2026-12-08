@@ -35,14 +35,16 @@ function QuizDetail() {
                         <p class="p-8 font-bebas text-xl">Loading quiz…</p>
                     }
                 >
-                    <Show when={quiz()} fallback={<p>Quiz not found.</p>}>
-                        {(q) => (
-                            <QuizEditor
-                                quiz={q()}
-                                tags={tags()}
-                                onRefresh={() => refresh(quiz)}
-                            />
-                        )}
+                    <Show when={params().quizId} keyed>
+                        <Show when={quiz()} fallback={<p>Quiz not found.</p>}>
+                            {(q) => (
+                                <QuizEditor
+                                    quiz={q()}
+                                    tags={tags()}
+                                    onRefresh={() => refresh(quiz)}
+                                />
+                            )}
+                        </Show>
                     </Show>
                 </Loading>
             </main>
@@ -157,6 +159,7 @@ function QuizEditor(props: {
     }
     function saveDetails(event: Event) {
         event.preventDefault();
+        if (!title().trim()) return;
         run(
             callQuiz((client) =>
                 client.updateQuiz({
@@ -291,7 +294,7 @@ function QuizEditor(props: {
             <div role="status" aria-live="polite" class="text-sm text-teal">
                 {notice()}
             </div>
-            <Show when={error() && !editor()}>
+            <Show when={error()}>
                 <p
                     role="alert"
                     class="border-l-4 border-tomato p-3 text-tomato"
@@ -524,7 +527,7 @@ function QuizEditor(props: {
                                     onCancel={() => selectEditor(null)}
                                     onDirty={setDirty}
                                     saving={saving()}
-                                    error={error()}
+                                    error={null}
                                     submitLabel={
                                         current.question
                                             ? "Save changes"

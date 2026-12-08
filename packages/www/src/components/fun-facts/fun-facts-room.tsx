@@ -1,5 +1,12 @@
 import { TableButton, TablePanel } from "~/components/casino";
-import { createSignal, For, Show, Switch, Match, onCleanup } from "solid-js";
+import {
+    createEffect,
+    createSignal,
+    For,
+    Show,
+    Switch,
+    Match,
+} from "solid-js";
 import type { Component } from "solid-js";
 import type {
     FunFactsPlayerView,
@@ -8,6 +15,7 @@ import type {
 import type { FunFactsConnection } from "~/game/fun-facts/connection";
 
 import type { PartyLayout } from "~/components/party-layout-controls";
+import { createActionLock } from "~/game/use-action-lock";
 
 interface FunFactsRoomProps {
     initialLayout?: PartyLayout;
@@ -34,68 +42,80 @@ function getArrowColor(index: number): string {
 
 export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
     const view = () => props.connection.view();
-    const [errorMessage, setErrorMessage] = createSignal<string | null>(null);
     const [answerInput, setAnswerInput] = createSignal("");
     const [customQuestionInput, setCustomQuestionInput] = createSignal("");
     const [editingAnswer, setEditingAnswer] = createSignal(false);
 
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "fun_facts:error") {
-                setErrorMessage(event.data.message);
-            }
-            if (event.type === "fun_facts:action") {
-                setErrorMessage(null);
-                const action = event.data as { type?: string };
-                if (
-                    action.type === "question_started" ||
-                    action.type === "round_advanced"
-                ) {
-                    setAnswerInput("");
-                    setEditingAnswer(false);
-                }
-            }
-        }),
+    createEffect(
+        () => `${view()?.roundNumber}:${view()?.phase}`,
+        (current, previous) => {
+            if (current === previous) return;
+            setAnswerInput("");
+            setEditingAnswer(false);
+        },
+    );
+    createEffect(
+        () => view()?.myAnswer,
+        (current, previous) => {
+            if (current !== undefined && current !== previous)
+                setEditingAnswer(false);
+        },
     );
 
     const handleSubmitAnswer = () => {
         const val = parseFloat(answerInput().trim());
         if (!Number.isFinite(val)) return;
+        if (view()?.myAnswer === val) {
+            setEditingAnswer(false);
+            return;
+        }
         props.connection.send({
             type: "fun_facts:submit_answer",
             data: { answer: val },
         });
-        setEditingAnswer(false);
     };
+
+    const actionLock = createActionLock(
+        view,
+        () => props.connection.error(),
+    );
 
     const handleNextQuestion = () => {
         const custom = customQuestionInput().trim();
-        props.connection.send({
-            type: "fun_facts:next_question",
-            data: custom ? { customQuestion: custom } : {},
+        actionLock.run(() => {
+            props.connection.send({
+                type: "fun_facts:next_question",
+                data: custom ? { customQuestion: custom } : {},
+            });
+            setCustomQuestionInput("");
         });
-        setCustomQuestionInput("");
     };
 
     const handlePlaceArrow = (position: number) => {
-        props.connection.send({
-            type: "fun_facts:place_arrow",
-            data: { position },
-        });
+        actionLock.run(() =>
+            props.connection.send({
+                type: "fun_facts:place_arrow",
+                data: { position },
+            }),
+        );
     };
 
     const handleCloseAnswers = () => {
-        props.connection.send({
-            type: "fun_facts:close_answers",
-            data: {},
-        });
+        actionLock.run(() =>
+            props.connection.send({
+                type: "fun_facts:close_answers",
+                data: {},
+            }),
+        );
     };
 
     const handleNextRound = () => {
-        props.connection.send({
-            type: "fun_facts:next_round",
-            data: {},
-        });
+        actionLock.run(() =>
+            props.connection.send({
+                type: "fun_facts:next_round",
+                data: {},
+            }),
+        );
     };
 
     const playerColorMap = () => {
@@ -153,7 +173,12 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                                         {v().teamScore}
                                     </div>
                                 </div>
-                                <Show when={v().isHost}>
+                                <Show
+                                    when={
+                                        v().isHost &&
+                                        v().phase !== "game_over"
+                                    }
+                                >
                                     <button
                                         type="button"
                                         onClick={props.onEndGame}
@@ -165,7 +190,7 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                             </div>
                         </div>
 
-                        <Show when={errorMessage()}>
+                        <Show when={props.connection.error()}>
                             {(message) => (
                                 <p
                                     role="alert"
@@ -187,6 +212,7 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                                     <Match when={v().phase === "waiting"}>
                                         <WaitingPhase
                                             view={v()}
+                                            pending={actionLock.pending()}
                                             customQuestion={customQuestionInput()}
                                             setCustomQuestion={
                                                 setCustomQuestionInput
@@ -200,6 +226,7 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                                     <Match when={v().phase === "answering"}>
                                         <AnsweringPhase
                                             view={v()}
+                                            pending={actionLock.pending()}
                                             answerInput={answerInput()}
                                             setAnswerInput={setAnswerInput}
                                             editingAnswer={editingAnswer()}
@@ -218,6 +245,7 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                                     <Match when={v().phase === "placing"}>
                                         <PlacingPhase
                                             view={v()}
+                                            pending={actionLock.pending()}
                                             colorMap={playerColorMap()}
                                             onPlace={handlePlaceArrow}
                                         />
@@ -234,6 +262,7 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                                                         props.initialLayout ===
                                                         "controller"
                                                     }
+                                                    pending={actionLock.pending()}
                                                     view={v()}
                                                     colorMap={playerColorMap()}
                                                     onNextRound={
@@ -288,6 +317,7 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
 
 const WaitingPhase: Component<{
     view: FunFactsPlayerView;
+    pending?: boolean;
     customQuestion: string;
     setCustomQuestion: (v: string) => void;
     onNextQuestion: () => void;
@@ -333,6 +363,7 @@ const WaitingPhase: Component<{
 
                 <TableButton
                     onClick={props.onNextQuestion}
+                    disabled={props.pending}
                     tone="navy"
                     class="w-full"
                 >
@@ -357,6 +388,7 @@ const WaitingPhase: Component<{
 
 const AnsweringPhase: Component<{
     view: FunFactsPlayerView;
+    pending?: boolean;
     answerInput: string;
     setAnswerInput: (v: string) => void;
     editingAnswer: boolean;
@@ -462,7 +494,9 @@ const AnsweringPhase: Component<{
                         onClick={props.onCloseAnswers}
                         tone="navy"
                         class="w-full"
-                        disabled={props.view.answeredCount < 2}
+                        disabled={
+                            props.view.answeredCount < 2 || props.pending
+                        }
                     >
                         CLOSE ANSWERS &amp; START PLACING
                     </TableButton>
@@ -474,6 +508,7 @@ const AnsweringPhase: Component<{
 
 const PlacingPhase: Component<{
     view: FunFactsPlayerView;
+    pending?: boolean;
     colorMap: Map<string, string>;
     onPlace: (position: number) => void;
 }> = (props) => {
@@ -538,6 +573,7 @@ const PlacingPhase: Component<{
                     <Show when={props.view.isMyTurn}>
                         <InsertionSlot
                             position={0}
+                            disabled={props.pending}
                             label="Before position 1"
                             onPlace={props.onPlace}
                         />
@@ -559,6 +595,7 @@ const PlacingPhase: Component<{
                                 <Show when={props.view.isMyTurn}>
                                     <InsertionSlot
                                         position={i() + 1}
+                                        disabled={props.pending}
                                         label={`After position ${i() + 1}${i() + 1 < props.view.placedArrows.length ? ` / before ${i() + 2}` : ""}`}
                                         onPlace={props.onPlace}
                                     />
@@ -614,12 +651,14 @@ const PlacingPhase: Component<{
 
 const InsertionSlot: Component<{
     position: number;
+    disabled?: boolean;
     label: string;
     onPlace: (position: number) => void;
 }> = (props) => {
     return (
         <button
             type="button"
+            disabled={props.disabled}
             onClick={() => props.onPlace(props.position)}
             class="w-full min-h-12 py-3 my-2 border-2 border-dashed border-[#9a9080] bg-[#ddd5c4] text-[#9a9080] font-bebas text-[.7rem] tracking-[.2em] transition-all duration-100 hover:border-[#1a3a6e] hover:bg-[#e8dccf] hover:text-[#1a3a6e] hover:py-3"
         >
@@ -682,6 +721,7 @@ const ArrowCard: Component<{
 
 const RevealPhase: Component<{
     compact?: boolean;
+    pending?: boolean;
     view: FunFactsPlayerView;
     colorMap: Map<string, string>;
     onNextRound: () => void;
@@ -768,6 +808,7 @@ const RevealPhase: Component<{
             <Show when={props.view.isHost}>
                 <TableButton
                     onClick={props.onNextRound}
+                    disabled={props.pending}
                     tone="navy"
                     class="w-full"
                 >
