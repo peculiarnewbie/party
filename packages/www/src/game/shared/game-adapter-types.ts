@@ -45,10 +45,13 @@ export interface GameAdapter<TMessage = unknown> {
 }
 
 export interface GameAdapterContext {
-    endGameAndPersist: (broadcast: BroadcastFn, sendTo: SendToFn) => void;
     persistGameSnapshot: () => void;
     getHostPlayerId: () => string | null;
     setGameTimer: (clearFn: (() => void) | null) => void;
+    scheduleGameTimer?: (
+        delayMs: number,
+        onElapsed: (broadcast: BroadcastFn, sendTo: SendToFn) => void,
+    ) => () => void;
 }
 
 export interface GameAdapterRegistration<TMessage = unknown> {

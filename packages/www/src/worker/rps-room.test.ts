@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { GameRoom } from "./ws";
+import type { RpsPlayerView } from "~/game/rps/schemas";
 import {
     type MessageEnvelope,
     type TestRoomClient,
@@ -9,62 +9,40 @@ import {
     withRoom,
 } from "./test-utils/room-e2e";
 
-type RpsState = {
-    players: { id: string; name: string; eliminated: boolean }[];
-    bestOf: number;
-    rounds: {
-        roundNumber: number;
-        matches: {
-            player1Id: string;
-            player2Id: string;
-            player1Wins: number;
-            player2Wins: number;
-            winnerId: string | null;
-            status: "active" | "complete";
-        }[];
-        byePlayerId: string | null;
-    }[];
-    currentRound: number;
-    phase: "throwing" | "round_results" | "tournament_over";
-    winnerId: string | null;
-    totalRounds: number;
-};
-
 function isRoomStateMessage(
     message: MessageEnvelope,
 ): message is MessageEnvelope & { type: "room_state" } {
     return message.type === "room_state";
 }
 
-function isRpsSnapshotMessage(
+function isRpsStateMessage(
     message: MessageEnvelope,
 ): message is MessageEnvelope & {
-    type: "rps:snapshot";
-    index: number;
-    data: RpsState;
+    type: "rps:state";
+    data: RpsPlayerView;
 } {
-    return message.type === "rps:snapshot";
+    return message.type === "rps:state";
 }
 
-function isRpsEventMessage(
+function isRpsActionMessage(
     message: MessageEnvelope,
-): message is MessageEnvelope & { type: "rps:event"; data: { type: string } } {
-    return message.type === "rps:event";
+): message is MessageEnvelope & { type: "rps:action"; data: { type: string } } {
+    return message.type === "rps:action";
+}
+
+function isRpsErrorMessage(
+    message: MessageEnvelope,
+): message is MessageEnvelope & { type: "rps:error"; data: { message: string } } {
+    return message.type === "rps:error";
 }
 
 function isRpsGameOverMessage(
     message: MessageEnvelope,
-): message is MessageEnvelope & { type: "rps:game_over" } {
-    return message.type === "rps:game_over";
-}
-
-function isRpsSyncResponseMessage(
-    message: MessageEnvelope,
 ): message is MessageEnvelope & {
-    type: "rps:sync_response";
-    snapshot: { data: RpsState };
+    type: "rps:game_over";
+    data: { winnerId: string | null };
 } {
-    return message.type === "rps:sync_response";
+    return message.type === "rps:game_over";
 }
 
 async function joinRoom(
@@ -145,47 +123,14 @@ function sendSetBestOf(
     });
 }
 
-function getLatestSnapshot(
-    client: TestRoomClient,
-): (MessageEnvelope & { type: "rps:snapshot"; data: RpsState }) | null {
+function getLatestView(client: TestRoomClient): RpsPlayerView | null {
     for (let i = client.messages.length - 1; i >= 0; i--) {
-        if (isRpsSnapshotMessage(client.messages[i])) {
-            return client.messages[i] as MessageEnvelope & {
-                type: "rps:snapshot";
-                data: RpsState;
-            };
+        const msg = client.messages[i];
+        if (isRpsStateMessage(msg)) {
+            return msg.data;
         }
     }
     return null;
-}
-
-function getEventsSince(
-    client: TestRoomClient,
-    since: number,
-): MessageEnvelope[] {
-    return client.messages.slice(since).filter(isRpsEventMessage);
-}
-
-function hasEventType(
-    client: TestRoomClient,
-    eventType: string,
-    since?: number,
-): boolean {
-    const events =
-        since !== undefined
-            ? getEventsSince(client, since)
-            : client.messages.filter(isRpsEventMessage);
-    return events.some((e) => (e.data as { type: string }).type === eventType);
-}
-
-const CHOICES = ["rock", "paper", "scissors"] as const;
-
-function pickWinningChoice(
-    loserChoice: "rock" | "paper" | "scissors",
-): "rock" | "paper" | "scissors" {
-    if (loserChoice === "rock") return "paper";
-    if (loserChoice === "paper") return "scissors";
-    return "rock";
 }
 
 let roomCounter = 0;
@@ -237,7 +182,7 @@ describe("GameRoom RPS sequences", () => {
     });
 
     it(
-        "runs a full 8-player tournament with bestOf=1",
+        "runs a full 8-player tournament with bestOf=1 over WebSockets",
         { timeout: 15000 },
         async () => {
             const roomId = nextRoomId();
@@ -252,56 +197,84 @@ describe("GameRoom RPS sequences", () => {
 
                 const host = clients[0];
                 await selectGame(host, "p0", "Player 0", "rps");
-                await sleep(100);
+                const startCursor = host.cursor();
                 startGame(host, "p0", "Player 0");
-                await sleep(500);
+                await host.waitForMessage(isRpsStateMessage, {
+                    since: startCursor,
+                });
 
-                const snapshot = getLatestSnapshot(host);
-                expect(snapshot).not.toBeNull();
-                expect(snapshot!.data.phase).toBe("throwing");
-                expect(snapshot!.data.players).toHaveLength(PLAYER_COUNT);
-
-                const currentRound = snapshot!.data.rounds.find(
-                    (r) => r.roundNumber === snapshot!.data.currentRound,
+                const bestOfCursor = host.cursor();
+                sendSetBestOf(host, "p0", "Player 0", 1);
+                await host.waitForMessage(
+                    (m) =>
+                        isRpsActionMessage(m) &&
+                        m.data.type === "best_of_changed",
+                    { since: bestOfCursor },
                 );
-                expect(currentRound).toBeDefined();
-                expect(currentRound!.matches.length).toBe(4);
 
-                for (const match of currentRound!.matches) {
-                    const p1Idx = PLAYERS.findIndex(
-                        (p) => p.id === match.player1Id,
-                    );
-                    const p2Idx = PLAYERS.findIndex(
-                        (p) => p.id === match.player2Id,
-                    );
-                    expect(p1Idx).toBeGreaterThanOrEqual(0);
-                    expect(p2Idx).toBeGreaterThanOrEqual(0);
+                while (true) {
+                    const view = getLatestView(host);
+                    expect(view).not.toBeNull();
+                    if (!view || view.phase === "tournament_over") break;
 
-                    sendThrow(
-                        clients[p1Idx],
-                        PLAYERS[p1Idx].id,
-                        PLAYERS[p1Idx].name,
-                        "rock",
+                    if (view.phase === "round_results") {
+                        const nextCursor = host.cursor();
+                        sendNextRound(host, "p0", "Player 0");
+                        await host.waitForMessage(
+                            (m) =>
+                                isRpsStateMessage(m) &&
+                                m.data.phase === "throwing",
+                            { since: nextCursor },
+                        );
+                        continue;
+                    }
+
+                    const currentRound = view.rounds.find(
+                        (r) => r.roundNumber === view.currentRound,
                     );
-                    await sleep(50);
-                    sendThrow(
-                        clients[p2Idx],
-                        PLAYERS[p2Idx].id,
-                        PLAYERS[p2Idx].name,
-                        "paper",
-                    );
-                    await sleep(100);
+                    expect(currentRound).toBeDefined();
+
+                    for (const match of currentRound!.matches) {
+                        if (match.status !== "active") continue;
+                        const p1Idx = PLAYERS.findIndex(
+                            (p) => p.id === match.player1.id,
+                        );
+                        const p2Idx = PLAYERS.findIndex(
+                            (p) => p.id === match.player2.id,
+                        );
+                        const c1Cursor = clients[p1Idx].cursor();
+                        sendThrow(
+                            clients[p1Idx],
+                            PLAYERS[p1Idx].id,
+                            PLAYERS[p1Idx].name,
+                            "rock",
+                        );
+                        await clients[p1Idx].waitForMessage(isRpsStateMessage, {
+                            since: c1Cursor,
+                        });
+
+                        const hostCursor = host.cursor();
+                        sendThrow(
+                            clients[p2Idx],
+                            PLAYERS[p2Idx].id,
+                            PLAYERS[p2Idx].name,
+                            "paper",
+                        );
+                        await host.waitForMessage(isRpsStateMessage, {
+                            since: hostCursor,
+                        });
+                    }
                 }
 
-                await sleep(500);
-
-                const hasEvents = clients.some((c) =>
-                    c.messages.some((m) => m.type === "rps:event"),
-                );
-                expect(hasEvents).toBe(true);
+                const finalView = getLatestView(host);
+                expect(finalView?.phase).toBe("tournament_over");
+                expect(finalView?.winnerId).not.toBeNull();
+                expect(
+                    host.messages.some(isRpsGameOverMessage),
+                ).toBe(true);
 
                 const errors = clients.flatMap((c) =>
-                    c.messages.filter((m) => m.type === "rps:error"),
+                    c.messages.filter(isRpsErrorMessage),
                 );
                 expect(errors).toHaveLength(0);
             } finally {
@@ -313,6 +286,112 @@ describe("GameRoom RPS sequences", () => {
             }
         },
     );
+
+    it("keeps opponent choices private and rejects invalid/non-host actions with rps:error", async () => {
+        const roomId = nextRoomId();
+        const clients: TestRoomClient[] = [];
+
+        try {
+            const { client: alice } = await connectClient(roomId);
+            const { client: bob } = await connectClient(roomId);
+            clients.push(alice, bob);
+
+            await joinRoom(alice, "p1", "Alice");
+            await joinRoom(bob, "p2", "Bob");
+            await selectGame(alice, "p1", "Alice", "rps");
+
+            const startCursor = alice.cursor();
+            startGame(alice, "p1", "Alice");
+            await alice.waitForMessage(isRpsStateMessage, {
+                since: startCursor,
+            });
+            await bob.waitForMessage(isRpsStateMessage);
+
+            // Non-host set_best_of rejected
+            const errCursor = bob.cursor();
+            sendSetBestOf(bob, "p2", "Bob", 1);
+            const hostErr = await bob.waitForMessage(isRpsErrorMessage, {
+                since: errCursor,
+            });
+            expect(hostErr.data.message).toBe("host_only");
+
+            // Alice throws rock -> Bob sees opponentHasThrown=true, never "rock"
+            const bobCursor = bob.cursor();
+            sendThrow(alice, "p1", "Alice", "rock");
+            const bobState = await bob.waitForMessage(isRpsStateMessage, {
+                since: bobCursor,
+            });
+            expect(bobState.data.myMatch?.myChoice).toBeNull();
+            expect(bobState.data.myMatch?.opponentHasThrown).toBe(true);
+            expect(JSON.stringify(bobState.data)).not.toContain('"rock"');
+
+            // Duplicate throw rejected
+            const dupCursor = alice.cursor();
+            sendThrow(alice, "p1", "Alice", "paper");
+            const dupErr = await alice.waitForMessage(isRpsErrorMessage, {
+                since: dupCursor,
+            });
+            expect(dupErr.data.message).toBe("already_thrown");
+        } finally {
+            for (const client of clients) {
+                try {
+                    client.close();
+                } catch {}
+            }
+        }
+    });
+
+    it("handles host transfer so the new host can control RPS settings", async () => {
+        const roomId = nextRoomId();
+        const clients: TestRoomClient[] = [];
+
+        try {
+            const { client: alice } = await connectClient(roomId);
+            const { client: bob } = await connectClient(roomId);
+            const { client: charlie } = await connectClient(roomId);
+            clients.push(alice, bob, charlie);
+
+            await joinRoom(alice, "p1", "Alice");
+            await joinRoom(bob, "p2", "Bob");
+            await joinRoom(charlie, "p3", "Charlie");
+            await selectGame(alice, "p1", "Alice", "rps");
+
+            const startCursor = alice.cursor();
+            startGame(alice, "p1", "Alice");
+            await alice.waitForMessage(isRpsStateMessage, {
+                since: startCursor,
+            });
+
+            // Host leaves, transferring host authority to Bob
+            const hostCursor = bob.cursor();
+            alice.send({
+                type: "leave",
+                playerId: "p1",
+                playerName: "Alice",
+                data: {},
+            });
+            await bob.waitForMessage(
+                (m) => isRoomStateMessage(m) && m.data.hostId === "p2",
+                { since: hostCursor },
+            );
+
+            const bestOfCursor = bob.cursor();
+            sendSetBestOf(bob, "p2", "Bob", 5);
+            const action = await bob.waitForMessage(
+                (m) =>
+                    isRpsActionMessage(m) &&
+                    m.data.type === "best_of_changed",
+                { since: bestOfCursor },
+            );
+            expect(action.data).toEqual({ type: "best_of_changed", bestOf: 5 });
+        } finally {
+            for (const client of clients) {
+                try {
+                    client.close();
+                } catch {}
+            }
+        }
+    });
 
     it("handles player disconnect during match", async () => {
         const roomId = nextRoomId();
@@ -327,31 +406,34 @@ describe("GameRoom RPS sequences", () => {
 
             const host = clients[0];
             await selectGame(host, "p0", "Player 0", "rps");
-            await sleep(100);
+            const startCursor = host.cursor();
             startGame(host, "p0", "Player 0");
-            await sleep(500);
+            await host.waitForMessage(isRpsStateMessage, {
+                since: startCursor,
+            });
             sendSetBestOf(host, "p0", "Player 0", 1);
             await sleep(200);
 
-            const snapshot = getLatestSnapshot(host);
-            expect(snapshot).not.toBeNull();
-            expect(snapshot!.data.phase).toBe("throwing");
+            const view = getLatestView(host);
+            expect(view).not.toBeNull();
+            expect(view!.phase).toBe("throwing");
 
-            const currentRound = snapshot!.data.rounds.find(
-                (r) => r.roundNumber === snapshot!.data.currentRound,
+            const currentRound = view!.rounds.find(
+                (r) => r.roundNumber === view!.currentRound,
             );
             expect(currentRound).toBeDefined();
             expect(currentRound!.matches.length).toBeGreaterThanOrEqual(1);
 
             const match = currentRound!.matches[0];
-            const p1Index = PLAYERS.findIndex((p) => p.id === match.player1Id);
-            const p2Index = PLAYERS.findIndex((p) => p.id === match.player2Id);
+            const p2Index = PLAYERS.findIndex(
+                (p) => p.id === match.player2.id,
+            );
 
             clients[p2Index].close();
             await sleep(500);
 
-            const postDisconnectSnap = getLatestSnapshot(host);
-            expect(postDisconnectSnap).not.toBeNull();
+            const postDisconnectView = getLatestView(host);
+            expect(postDisconnectView).not.toBeNull();
         } finally {
             for (const client of clients) {
                 try {
@@ -372,16 +454,14 @@ describe("GameRoom RPS sequences", () => {
 
             await joinRoom(alice, "p1", "Alice");
             await joinRoom(bob, "p2", "Bob");
-            await sleep(100);
 
             await selectGame(alice, "p1", "Alice", "rps");
-            await sleep(100);
+            const startCursor = alice.cursor();
             startGame(alice, "p1", "Alice");
-            await sleep(500);
-
-            const snapshot = getLatestSnapshot(alice);
-            expect(snapshot).not.toBeNull();
-            expect(snapshot!.data.phase).toBe("throwing");
+            const initial = await alice.waitForMessage(isRpsStateMessage, {
+                since: startCursor,
+            });
+            expect(initial.data.phase).toBe("throwing");
 
             bob.close();
             await sleep(300);
@@ -395,12 +475,12 @@ describe("GameRoom RPS sequences", () => {
                 data: {},
             });
 
-            const reconnectedSync = await bobReconnect.waitForMessage(
-                isRpsSyncResponseMessage,
+            const reconnectedState = await bobReconnect.waitForMessage(
+                isRpsStateMessage,
                 { since: identifyCursor, timeoutMs: 5000 },
             );
-            expect(reconnectedSync).not.toBeNull();
-            expect(reconnectedSync.snapshot.data.phase).toBe("throwing");
+            expect(reconnectedState.data.phase).toBe("throwing");
+            expect(reconnectedState.data.myId).toBe("p2");
 
             clients.push(bobReconnect);
         } finally {
@@ -424,21 +504,20 @@ describe("GameRoom RPS sequences", () => {
             await joinRoom(bob, "p2", "Bob");
 
             await selectGame(alice, "p1", "Alice", "rps");
-            await sleep(100);
             startGame(alice, "p1", "Alice");
-            const snapshot = await alice.waitForMessage(isRpsSnapshotMessage);
-            const match = snapshot.data.rounds[0].matches[0];
-            const first = match.player1Id === "p1" ? alice : bob;
-            const second = match.player2Id === "p1" ? alice : bob;
-            const firstName = match.player1Id === "p1" ? "Alice" : "Bob";
-            const secondName = match.player2Id === "p1" ? "Alice" : "Bob";
+            const initial = await alice.waitForMessage(isRpsStateMessage);
+            const match = initial.data.rounds[0].matches[0];
+            const first = match.player1.id === "p1" ? alice : bob;
+            const second = match.player2.id === "p1" ? alice : bob;
+            const firstName = match.player1.id === "p1" ? "Alice" : "Bob";
+            const secondName = match.player2.id === "p1" ? "Alice" : "Bob";
 
             const registeredCursor = first.cursor();
-            sendThrow(first, match.player1Id, firstName, "rock");
+            sendThrow(first, match.player1.id, firstName, "rock");
             await first.waitForMessage(
                 (message) =>
-                    isRpsEventMessage(message) &&
-                    message.data.type === "throw_registered",
+                    isRpsStateMessage(message) &&
+                    message.data.myMatch?.myChoice === "rock",
                 { since: registeredCursor },
             );
 
@@ -448,19 +527,28 @@ describe("GameRoom RPS sequences", () => {
             clients.push(reconnected);
             reconnected.send({
                 type: "identify",
-                playerId: match.player2Id,
+                playerId: match.player2.id,
                 playerName: secondName,
                 data: {},
             });
-            await reconnected.waitForMessage(isRpsSyncResponseMessage);
+            const restored =
+                await reconnected.waitForMessage(isRpsStateMessage);
+            expect(restored.data.myMatch?.opponentHasThrown).toBe(true);
+            expect(restored.data.myMatch?.myChoice).toBeNull();
 
             const revealCursor = reconnected.cursor();
-            sendThrow(reconnected, match.player2Id, secondName, "scissors");
-            await reconnected.waitForMessage(
-                (message) =>
-                    isRpsEventMessage(message) &&
-                    message.data.type === "throw_revealed",
+            sendThrow(reconnected, match.player2.id, secondName, "scissors");
+            const revealed = await reconnected.waitForMessage(
+                (message): message is MessageEnvelope & {
+                    type: "rps:state";
+                    data: RpsPlayerView;
+                } =>
+                    isRpsStateMessage(message) &&
+                    (message.data.myMatch?.throws.length ?? 0) === 1,
                 { since: revealCursor },
+            );
+            expect(revealed.data.myMatch?.throws[0].winnerId).toBe(
+                match.player1.id,
             );
         } finally {
             for (const client of clients) {
@@ -483,21 +571,20 @@ describe("GameRoom RPS sequences", () => {
             await joinRoom(bob, "p2", "Bob");
 
             await selectGame(alice, "p1", "Alice", "rps");
-            await sleep(100);
             startGame(alice, "p1", "Alice");
-            const snapshot = await alice.waitForMessage(isRpsSnapshotMessage);
-            const match = snapshot.data.rounds[0].matches[0];
-            const first = match.player1Id === "p1" ? alice : bob;
-            const second = match.player2Id === "p1" ? alice : bob;
-            const firstName = match.player1Id === "p1" ? "Alice" : "Bob";
-            const secondName = match.player2Id === "p1" ? "Alice" : "Bob";
+            const initial = await alice.waitForMessage(isRpsStateMessage);
+            const match = initial.data.rounds[0].matches[0];
+            const first = match.player1.id === "p1" ? alice : bob;
+            const second = match.player2.id === "p1" ? alice : bob;
+            const firstName = match.player1.id === "p1" ? "Alice" : "Bob";
+            const secondName = match.player2.id === "p1" ? "Alice" : "Bob";
 
             const registeredCursor = first.cursor();
-            sendThrow(first, match.player1Id, firstName, "rock");
+            sendThrow(first, match.player1.id, firstName, "rock");
             await first.waitForMessage(
                 (message) =>
-                    isRpsEventMessage(message) &&
-                    message.data.type === "throw_registered",
+                    isRpsStateMessage(message) &&
+                    message.data.myMatch?.myChoice === "rock",
                 { since: registeredCursor },
             );
             await withRoom(roomId, (_, instance) => {
@@ -505,12 +592,18 @@ describe("GameRoom RPS sequences", () => {
             });
 
             const revealCursor = second.cursor();
-            sendThrow(second, match.player2Id, secondName, "scissors");
-            await second.waitForMessage(
-                (message) =>
-                    isRpsEventMessage(message) &&
-                    message.data.type === "throw_revealed",
+            sendThrow(second, match.player2.id, secondName, "scissors");
+            const revealed = await second.waitForMessage(
+                (message): message is MessageEnvelope & {
+                    type: "rps:state";
+                    data: RpsPlayerView;
+                } =>
+                    isRpsStateMessage(message) &&
+                    (message.data.myMatch?.throws.length ?? 0) === 1,
                 { since: revealCursor },
+            );
+            expect(revealed.data.myMatch?.throws[0].winnerId).toBe(
+                match.player1.id,
             );
         } finally {
             for (const client of clients) {

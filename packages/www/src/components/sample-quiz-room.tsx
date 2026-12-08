@@ -1,10 +1,10 @@
-import { createSignal, onCleanup, For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { Component } from "solid-js";
-import type { Player } from "~/game";
 import type { QuizConnection } from "~/game/quiz/connection";
+import type { QuizPlayer } from "~/game/quiz/schemas";
 
 type PlayerAnswer = {
-    player: Player;
+    player: QuizPlayer;
     answer: string;
 };
 
@@ -63,30 +63,24 @@ export const SampleQuizRoom: Component<{
     isHost: boolean;
     connection: QuizConnection;
 }> = (props) => {
-    const [playerAnswer, setPlayerAnswer] = createSignal<string | null>(null);
-    const [playerAnswers, setPlayerAnswers] = createSignal<PlayerAnswer[]>([]);
-
-    onCleanup(
-        props.connection.subscribe((event) => {
-            if (event.type === "player_answered") {
-                const players = event.data.players;
-                const answers = event.data.answers;
-                setPlayerAnswers(
-                    players
-                        .filter((p) => answers[p.id])
-                        .map((p) => ({
-                            player: p,
-                            answer: answers[p.id]!,
-                        })),
-                );
-            }
-        }),
-    );
+    const [localAnswer, setLocalAnswer] = createSignal<string | null>(null);
+    const view = () => props.connection.view();
+    const playerAnswer = () => view()?.myAnswer ?? localAnswer();
+    const playerAnswers = (): PlayerAnswer[] => {
+        const current = view();
+        if (!current) return [];
+        return current.players
+            .filter((p) => current.answers[p.id] !== undefined)
+            .map((p) => ({
+                player: p,
+                answer: current.answers[p.id]!,
+            }));
+    };
 
     const submitAnswer = (answer: string) => {
-        setPlayerAnswer(answer);
+        setLocalAnswer(answer);
         props.connection.send({
-            type: "answer",
+            type: "quiz:answer",
             data: { answer },
         });
     };

@@ -57,7 +57,8 @@ export const pokerRegistration: GameAdapterRegistration<PokerClientMessage> = {
                 ),
             processMessage: (msg, broadcast, sendTo) =>
                 pokerServer(ref, opts).processMessage(msg, broadcast, sendTo),
-            sendStateToPlayer: () => {},
+            sendStateToPlayer: (playerId, sendTo) =>
+                pokerServer(ref, opts).sendStateToPlayer(playerId, sendTo),
             initGame: (players, _hostId, broadcast, sendTo) =>
                 pokerServer(ref, opts).initGame(players, broadcast, sendTo),
             expireDisconnect: (playerId, broadcast, sendTo) =>

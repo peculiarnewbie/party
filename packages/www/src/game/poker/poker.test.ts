@@ -13,6 +13,7 @@ import {
     startNextHand,
 } from "./engine";
 import { getPlayerView } from "./views";
+import { pokerServer } from "./server";
 import type { Card } from "~/assets/card-deck/types";
 import type { PokerPlayer, PokerState } from "./types";
 
@@ -550,5 +551,46 @@ describe("poker disconnect grace expiry", () => {
         const before = structuredClone(state);
         expect(startNextHand(state, noShuffle)).toBe(false);
         expect(state).toEqual(before);
+    });
+});
+
+describe("pokerServer.sendStateToPlayer", () => {
+    it("sends encoded player view respecting visibilityMode", () => {
+        const state = initGame(
+            [
+                { id: "a", name: "Alice" },
+                { id: "b", name: "Bob" },
+            ],
+            noShuffle,
+        );
+        const sent: Array<{ playerId: string; msg: string }> = [];
+        const sendTo = (playerId: string, msg: string) => {
+            sent.push({ playerId, msg });
+        };
+
+        pokerServer({ current: state }, { visibilityMode: "standard" }).sendStateToPlayer(
+            "a",
+            sendTo,
+        );
+        pokerServer({ current: state }, { visibilityMode: "backwards" }).sendStateToPlayer(
+            "a",
+            sendTo,
+        );
+
+        expect(sent).toHaveLength(2);
+        const standardMsg = JSON.parse(sent[0].msg);
+        const backwardsMsg = JSON.parse(sent[1].msg);
+
+        expect(sent[0].playerId).toBe("a");
+        expect(standardMsg.type).toBe("poker:state");
+        expect(standardMsg.data.myHoleCards).toHaveLength(2);
+        expect(standardMsg.data.players[0].visibleHoleCards).toEqual([]);
+        expect(standardMsg.data.players[1].visibleHoleCards).toEqual([]);
+
+        expect(sent[1].playerId).toBe("a");
+        expect(backwardsMsg.type).toBe("poker:state");
+        expect(backwardsMsg.data.myHoleCards).toEqual([]);
+        expect(backwardsMsg.data.players[0].visibleHoleCards).toEqual([]);
+        expect(backwardsMsg.data.players[1].visibleHoleCards).toHaveLength(2);
     });
 });

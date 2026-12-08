@@ -6,36 +6,43 @@ import fc from "fast-check";
 import { decodeUnknownSync } from "~/effect/schema-helpers";
 import { createSeededRng, runFuzz } from "~/game/shared/fuzz-test-helpers";
 
-import { createRpsEngine, type RpsEngine } from "./engine-new";
 import {
     collectRoundWinners,
     getCurrentRound,
     resolveThrow,
     winsNeeded,
 } from "./mechanics";
-import { rpsStateSchema } from "./schemas";
+import type { RpsClientMessage } from "./messages";
+import { rpsPlayerViewSchema, rpsStateSchema, type RpsPlayerView } from "./schemas";
+import { rpsServer } from "./server";
 import type { BestOf, RpsChoice, RpsState } from "./types";
 
 type WireMessage = Record<string, unknown> & { type: string };
 
 type Harness = {
-    engine: RpsEngine;
+    stateRef: { current: RpsState | null };
+    server: ReturnType<typeof rpsServer>;
     broadcasts: WireMessage[];
     direct: { playerId: string; message: WireMessage }[];
+    broadcast: (raw: string) => void;
+    sendTo: (playerId: string, raw: string) => void;
 };
 
-function createHarness(): Harness {
+function createHarness(initialState: RpsState | null = null): Harness {
+    const stateRef: { current: RpsState | null } = { current: initialState };
     const broadcasts: WireMessage[] = [];
     const direct: { playerId: string; message: WireMessage }[] = [];
-    const engine = createRpsEngine({
-        broadcast: (raw) => broadcasts.push(JSON.parse(raw) as WireMessage),
-        sendTo: (playerId, raw) =>
-            direct.push({
-                playerId,
-                message: JSON.parse(raw) as WireMessage,
-            }),
-    });
-    return { engine, broadcasts, direct };
+    const broadcast = (raw: string) => {
+        broadcasts.push(JSON.parse(raw) as WireMessage);
+    };
+    const sendTo = (playerId: string, raw: string) => {
+        direct.push({
+            playerId,
+            message: JSON.parse(raw) as WireMessage,
+        });
+    };
+    const server = rpsServer(stateRef);
+    return { stateRef, server, broadcasts, direct, broadcast, sendTo };
 }
 
 function players(count: number): { id: string; name: string }[] {
@@ -45,20 +52,8 @@ function players(count: number): { id: string; name: string }[] {
     }));
 }
 
-function process(
-    harness: Harness,
-    type: "rps:throw" | "rps:next_round" | "rps:set_best_of",
-    playerId: string,
-    data: Record<string, unknown>,
-): void {
-    harness.engine.processMessage(
-        JSON.stringify({
-            type,
-            playerId,
-            playerName: playerId,
-            data,
-        }),
-    );
+function process(harness: Harness, message: RpsClientMessage): void {
+    harness.server.processMessage(message, harness.broadcast, harness.sendTo);
 }
 
 function beatingChoice(choice: RpsChoice): RpsChoice {
@@ -71,56 +66,45 @@ function choiceFrom(decision: number): RpsChoice {
     return (["rock", "paper", "scissors"] as const)[Math.abs(decision) % 3];
 }
 
-function assertPublicMessagesDoNotLeakPendingChoices(
-    broadcasts: WireMessage[],
-): void {
-    for (const message of broadcasts) {
-        if (message.type === "rps:snapshot") {
-            const snapshot = message.data as RpsState;
-            for (const round of snapshot.rounds) {
-                for (const match of round.matches) {
-                    expect(match.player1Choice).toBeNull();
-                    expect(match.player2Choice).toBeNull();
-                }
-            }
-        }
-        if (
-            message.type === "rps:event" &&
-            (message.data as { type?: string }).type === "throw_registered"
-        ) {
-            expect(message.data).not.toHaveProperty("choice");
-            expect(message.data).not.toHaveProperty("player1Choice");
-            expect(message.data).not.toHaveProperty("player2Choice");
-        }
-    }
-}
-
-function assertSyncPrivacy(engine: RpsEngine, state: RpsState): void {
+function assertPlayerViewPrivacy(harness: Harness, state: RpsState): void {
+    const round = getCurrentRound(state);
     for (const player of state.players) {
-        const expected: RpsChoice[] = [];
-        const round = getCurrentRound(state);
-        if (round) {
-            for (const match of round.matches) {
-                if (match.player1Id === player.id && match.player1Choice) {
-                    expected.push(match.player1Choice);
-                }
-                if (match.player2Id === player.id && match.player2Choice) {
-                    expected.push(match.player2Choice);
-                }
-            }
-        }
+        let receivedView: RpsPlayerView | null = null;
+        harness.server.sendStateToPlayer(player.id, (_id, raw) => {
+            const parsed = JSON.parse(raw) as {
+                type: string;
+                data: unknown;
+            };
+            expect(parsed.type).toBe("rps:state");
+            receivedView = decodeUnknownSync(rpsPlayerViewSchema, parsed.data);
+        });
+        expect(receivedView).not.toBeNull();
+        if (!receivedView || !round) continue;
 
-        const response = engine.sync(player.id, 0, 0);
-        const hidden = response.hidden.map(
-            (entry) => (entry.data as { choice: RpsChoice }).choice,
+        const view = receivedView as RpsPlayerView;
+        const viewRound = view.rounds.find(
+            (r) => r.roundNumber === round.roundNumber,
         );
-        expect(hidden).toEqual(expected);
+        expect(viewRound).toBeDefined();
+        if (!viewRound) continue;
 
-        const snapshot = response.snapshot.data as RpsState;
-        for (const snapshotRound of snapshot.rounds) {
-            for (const match of snapshotRound.matches) {
-                expect(match.player1Choice).toBeNull();
-                expect(match.player2Choice).toBeNull();
+        for (const [idx, match] of round.matches.entries()) {
+            const viewMatch = viewRound.matches[idx];
+            if (match.status === "active") {
+                if (match.player1Id === player.id) {
+                    expect(viewMatch.myChoice).toBe(match.player1Choice);
+                    expect(viewMatch.opponentHasThrown).toBe(
+                        match.player2Choice !== null,
+                    );
+                } else if (match.player2Id === player.id) {
+                    expect(viewMatch.myChoice).toBe(match.player2Choice);
+                    expect(viewMatch.opponentHasThrown).toBe(
+                        match.player1Choice !== null,
+                    );
+                } else {
+                    expect(viewMatch.myChoice).toBeNull();
+                    expect(viewMatch.opponentHasThrown).toBe(false);
+                }
             }
         }
     }
@@ -133,7 +117,6 @@ function assertStateInvariants(
 ): void {
     const playerIds = new Set(state.players.map((player) => player.id));
     expect(playerIds.size).toBe(state.players.length);
-    expect(state.eventIndex ?? 0).toBeGreaterThanOrEqual(0);
     expect([1, 3, 5]).toContain(state.bestOf);
     expect(state.currentRound).toBeGreaterThanOrEqual(1);
     expect(state.currentRound).toBeLessThanOrEqual(state.rounds.length);
@@ -219,35 +202,49 @@ function assertStateInvariants(
                 JSON.parse(JSON.stringify(state)) as unknown,
             ),
         ).toEqual(state);
-        assertPublicMessagesDoNotLeakPendingChoices(harness.broadcasts);
-        assertSyncPrivacy(harness.engine, state);
+        assertPlayerViewPrivacy(harness, state);
     }
 }
 
 function assertInvalidActionsDoNotMutate(harness: Harness): void {
-    const before = harness.engine.getPersistedState();
-    process(harness, "rps:throw", "not-a-player", { choice: "rock" });
-    expect(harness.engine.getPersistedState()).toEqual(before);
-    process(harness, "rps:set_best_of", "not-the-host", { bestOf: 5 });
-    expect(harness.engine.getPersistedState()).toEqual(before);
-    process(harness, "rps:next_round", "not-the-host", {});
-    expect(harness.engine.getPersistedState()).toEqual(before);
+    const before = structuredClone(harness.stateRef.current);
+    process(harness, {
+        type: "rps:throw",
+        playerId: "not-a-player",
+        playerName: "not-a-player",
+        data: { choice: "rock" },
+    });
+    expect(harness.stateRef.current).toEqual(before);
+    process(harness, {
+        type: "rps:set_best_of",
+        playerId: "not-the-host",
+        playerName: "not-the-host",
+        data: { bestOf: 5 },
+    });
+    expect(harness.stateRef.current).toEqual(before);
+    process(harness, {
+        type: "rps:next_round",
+        playerId: "not-the-host",
+        playerName: "not-the-host",
+        data: {},
+    });
+    expect(harness.stateRef.current).toEqual(before);
 }
 
 function restoreHarness(harness: Harness): Harness {
-    const persisted = harness.engine.getPersistedState();
+    const persisted = harness.stateRef.current;
     expect(persisted).not.toBeNull();
     const serialized = decodeUnknownSync(
         rpsStateSchema,
         JSON.parse(JSON.stringify(persisted)) as unknown,
     );
-    const restored = createHarness();
-    restored.engine.restoreGame(serialized, "p0");
-    expect(restored.engine.getPersistedState()).toEqual(persisted);
+    const restored = createHarness(serialized);
+    restored.server.setHost("p0");
+    expect(restored.stateRef.current).toEqual(persisted);
     return restored;
 }
 
-describe("rps engine fuzz", () => {
+describe("rps server fuzz", () => {
     it(
         "random tournaments preserve brackets, privacy, and restore equivalence",
         { timeout: 120_000 },
@@ -264,17 +261,24 @@ describe("rps engine fuzz", () => {
                         Math.random = createSeededRng(seed);
                         try {
                             let harness = createHarness();
-                            harness.engine.initGame(players(playerCount), "p0");
-                            process(harness, "rps:set_best_of", "p0", {
-                                bestOf,
+                            harness.server.initGame(
+                                players(playerCount),
+                                "p0",
+                                harness.broadcast,
+                                harness.sendTo,
+                            );
+                            process(harness, {
+                                type: "rps:set_best_of",
+                                playerId: "p0",
+                                playerName: "p0",
+                                data: { bestOf },
                             });
 
                             for (const [
                                 index,
                                 decision,
                             ] of decisions.entries()) {
-                                const state =
-                                    harness.engine.getPersistedState();
+                                const state = harness.stateRef.current;
                                 expect(state).not.toBeNull();
                                 if (!state) return;
                                 assertStateInvariants(
@@ -290,8 +294,7 @@ describe("rps engine fuzz", () => {
                                     harness = restoreHarness(harness);
                                 }
 
-                                const current =
-                                    harness.engine.getPersistedState();
+                                const current = harness.stateRef.current;
                                 expect(current).not.toBeNull();
                                 if (
                                     !current ||
@@ -301,12 +304,12 @@ describe("rps engine fuzz", () => {
                                 }
 
                                 if (current.phase === "round_results") {
-                                    process(
-                                        harness,
-                                        "rps:next_round",
-                                        "p0",
-                                        {},
-                                    );
+                                    process(harness, {
+                                        type: "rps:next_round",
+                                        playerId: "p0",
+                                        playerName: "p0",
+                                        data: {},
+                                    });
                                     continue;
                                 }
 
@@ -330,11 +333,13 @@ describe("rps engine fuzz", () => {
                                     choice = choiceFrom(decision);
                                 }
 
-                                process(harness, "rps:throw", playerId, {
-                                    choice,
+                                process(harness, {
+                                    type: "rps:throw",
+                                    playerId,
+                                    playerName: playerId,
+                                    data: { choice },
                                 });
-                                const after =
-                                    harness.engine.getPersistedState();
+                                const after = harness.stateRef.current;
                                 expect(after).not.toBeNull();
                                 if (!after) return;
                                 const afterMatch = getCurrentRound(
@@ -353,24 +358,22 @@ describe("rps engine fuzz", () => {
                                         afterMatch.player1Choice
                                             ? afterMatch.player1Id
                                             : afterMatch.player2Id;
-                                    const beforeDuplicate =
-                                        harness.engine.getPersistedState();
-                                    process(
-                                        harness,
-                                        "rps:throw",
-                                        pendingPlayerId,
-                                        {
-                                            choice: "rock",
-                                        },
+                                    const beforeDuplicate = structuredClone(
+                                        harness.stateRef.current,
                                     );
-                                    expect(
-                                        harness.engine.getPersistedState(),
-                                    ).toEqual(beforeDuplicate);
+                                    process(harness, {
+                                        type: "rps:throw",
+                                        playerId: pendingPlayerId,
+                                        playerName: pendingPlayerId,
+                                        data: { choice: "rock" },
+                                    });
+                                    expect(harness.stateRef.current).toEqual(
+                                        beforeDuplicate,
+                                    );
                                 }
                             }
 
-                            const finalState =
-                                harness.engine.getPersistedState();
+                            const finalState = harness.stateRef.current;
                             expect(finalState).not.toBeNull();
                             if (finalState) {
                                 assertStateInvariants(

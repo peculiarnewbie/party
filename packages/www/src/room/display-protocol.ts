@@ -18,6 +18,10 @@ import { goFishTableViewSchema } from "~/game/go-fish/table-view";
 import { yahtzeeTableViewSchema } from "~/game/yahtzee/table-view";
 
 export const partyGameSchema = Schema.Union([
+    Schema.Struct({
+        type: Schema.Literals(["poker", "backwards_poker"]),
+        view: pokerTableViewSchema,
+    }),
     Schema.Struct({ type: Schema.Literal("go_fish"), view: goFishTableViewSchema }),
     Schema.Struct({ type: Schema.Literal("yahtzee"), view: yahtzeeTableViewSchema }),
     Schema.Struct({ type: Schema.Literal("skull"), view: skullTableViewSchema }),
@@ -58,7 +62,6 @@ export const displayStateSchema = Schema.Struct({
     players: Schema.Array(
         Schema.Struct({ id: Schema.String, name: Schema.String }),
     ),
-    poker: Schema.NullOr(pokerTableViewSchema),
     game: Schema.optionalKey(Schema.NullOr(partyGameSchema)),
 });
 

@@ -37,6 +37,8 @@ export function createRoomClient(options: CreateRoomClientOptions): RoomClient {
         null,
     );
     const gameConnections = new Map<string, { connection: unknown }>();
+    let prevPhase: RoomStatePayload["phase"] | null = null;
+    let prevGameSessionId: string | null = null;
 
     const transport = createWebSocketRoomTransport({
         roomId: options.roomId,
@@ -45,6 +47,15 @@ export function createRoomClient(options: CreateRoomClientOptions): RoomClient {
         sessionToken: loadRoomSessionToken(options.roomId, options.identity.id),
         autoConnect: options.autoConnect ?? true,
     });
+
+    const resetGameState = () => {
+        for (const entry of gameConnections.values()) {
+            const connection = entry.connection as { dispose?: () => void };
+            connection.dispose?.();
+        }
+        gameConnections.clear();
+        transport.clearLatest((type) => isGameWireMessageType(type));
+    };
 
     const unsubscribe = transport.subscribe((message) => {
         if (
@@ -70,12 +81,28 @@ export function createRoomClient(options: CreateRoomClientOptions): RoomClient {
                 return;
             }
             if (parsed.type === "room_state") {
+                const nextPhase = parsed.data.phase;
+                const nextSessionId = parsed.data.gameSessionId;
+                const returnedToLobby =
+                    nextPhase === "lobby" &&
+                    ((prevPhase !== null && prevPhase !== "lobby") ||
+                        gameConnections.size > 0);
+                const switchedSession =
+                    prevGameSessionId !== null &&
+                    nextSessionId !== prevGameSessionId;
+                if (returnedToLobby || switchedSession) {
+                    resetGameState();
+                }
+                prevPhase = nextPhase;
+                prevGameSessionId = nextSessionId;
+
                 setRoomState(parsed.data);
                 const current = parsed.data.players.find(
                     (player) => player.id === identity().id,
                 );
                 if (current && current.name !== identity().name) {
                     setIdentity((prev) => ({ ...prev, name: current.name }));
+                    transport.setPlayerName(current.name);
                     if (origin === "browser") {
                         setCookie("playerName", current.name);
                     }
@@ -112,6 +139,7 @@ export function createRoomClient(options: CreateRoomClientOptions): RoomClient {
 
     const rename = (name: string) => {
         setIdentity((prev) => ({ ...prev, name }));
+        transport.setPlayerName(name);
     };
 
     const dispose = () => {

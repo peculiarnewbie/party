@@ -141,6 +141,7 @@ export function isPokerGameType(
 }
 
 export const gameWirePrefixes = [
+    "quiz:",
     "go_fish:",
     "poker:",
     "blackjack:",
@@ -176,16 +177,13 @@ export const messageTypes = [
     "start",
     "end",
     "return_to_lobby",
-    "info",
-    "answer",
 ] as const;
 export type MessageType = (typeof messageTypes)[number];
 
 const playerNameSchema = Schema.String.check(Schema.isMaxLength(40));
 const joinedPlayerNameSchema = playerNameSchema.check(Schema.isMinLength(1));
-const roomTextSchema = Schema.String.check(Schema.isMaxLength(1_000));
 const sessionTokenSchema = Schema.String.check(
-    Schema.isLengthBetween(43, 43),
+    Schema.isBetweenLength(43, 43),
     Schema.isPattern(/^[A-Za-z0-9_-]+$/),
 );
 
@@ -237,7 +235,6 @@ export const gameStateSchema = Schema.Struct({
     recovery: Schema.mutableKey(roomRecoverySchema),
     players: Schema.mutableKey(Schema.mutable(Schema.Array(playerSchema))),
     hostId: Schema.mutableKey(nullablePlayerIdSchema),
-    answers: Schema.mutableKey(Schema.Record(Schema.String, Schema.String)),
     phase: Schema.mutableKey(roomPhaseSchema),
     selectedGameType: Schema.mutableKey(gameTypeSchema),
     activeGameType: Schema.mutableKey(Schema.NullOr(gameTypeSchema)),
@@ -281,10 +278,6 @@ export type RoomProcessResult =
 
 const selectGameClientDataSchema = Schema.Struct({
     gameType: Schema.mutableKey(gameTypeSchema),
-});
-
-const answerClientDataSchema = Schema.Struct({
-    answer: Schema.mutableKey(roomTextSchema),
 });
 
 export const clientMessageSchema = Schema.Union([
@@ -365,24 +358,7 @@ export const clientMessageSchema = Schema.Union([
         type: Schema.mutableKey(Schema.Literal("return_to_lobby")),
         data: Schema.mutableKey(emptyDataSchema),
     }),
-    Schema.Struct({
-        playerId: Schema.mutableKey(playerIdSchema),
-        playerName: Schema.mutableKey(playerNameSchema),
-        type: Schema.mutableKey(Schema.Literal("info")),
-        data: Schema.mutableKey(emptyDataSchema),
-    }),
-    Schema.Struct({
-        playerId: Schema.mutableKey(playerIdSchema),
-        playerName: Schema.mutableKey(playerNameSchema),
-        type: Schema.mutableKey(Schema.Literal("answer")),
-        data: Schema.mutableKey(answerClientDataSchema),
-    }),
 ]);
-
-const playerAnsweredPayloadSchema = Schema.Struct({
-    players: Schema.mutableKey(Schema.mutable(Schema.Array(playerSchema))),
-    answers: Schema.mutableKey(Schema.Record(Schema.String, Schema.String)),
-});
 
 export const serverMessageSchema = Schema.Union([
     Schema.Struct({
@@ -411,10 +387,6 @@ export const serverMessageSchema = Schema.Union([
     Schema.Struct({
         type: Schema.mutableKey(Schema.Literal("room_state")),
         data: Schema.mutableKey(roomStatePayloadSchema),
-    }),
-    Schema.Struct({
-        type: Schema.mutableKey(Schema.Literal("player_answered")),
-        data: Schema.mutableKey(playerAnsweredPayloadSchema),
     }),
 ]);
 
@@ -507,10 +479,17 @@ export const server = (state: GameState) => {
                 gameSessionId: string;
                 participants: GameParticipant[];
             };
+            isPlayerConnected?: (playerId: PlayerId) => boolean;
+            skipBroadcast?: boolean;
         },
     ): Promise<RoomProcessResult> => {
         const { playerId, playerName, type } = parsed;
         const s = server(state);
+        const maybeBroadcastRoomState = () => {
+            if (!opts?.skipBroadcast) {
+                broadcastRoomState(broadcast);
+            }
+        };
 
         if (type === "identify") {
             return { kind: "none" };
@@ -519,13 +498,13 @@ export const server = (state: GameState) => {
         if (type === "join") {
             s.addPlayer(playerId, playerName);
             s.getOrSetHost(playerId);
-            broadcastRoomState(broadcast);
+            maybeBroadcastRoomState();
             return { kind: "none" };
         }
 
         if (type === "leave") {
             s.removePlayer(playerId);
-            broadcastRoomState(broadcast);
+            maybeBroadcastRoomState();
             return { kind: "none" };
         }
 
@@ -535,7 +514,7 @@ export const server = (state: GameState) => {
             }
 
             state.selectedGameType = parsed.data.gameType;
-            broadcastRoomState(broadcast);
+            maybeBroadcastRoomState();
             return { kind: "none" };
         }
 
@@ -551,14 +530,19 @@ export const server = (state: GameState) => {
             ) {
                 return { kind: "none" };
             }
+            const eligiblePlayerCount = opts?.isPlayerConnected
+                ? state.players.filter((player) =>
+                      opts.isPlayerConnected!(player.id),
+                  ).length
+                : state.players.filter(
+                      (player) =>
+                          !state.recovery.offline.some(
+                              (entry) => entry.playerId === player.id,
+                          ),
+                  ).length;
             const validation = canStartGame(
                 state.selectedGameType,
-                state.players.filter(
-                    (player) =>
-                        !state.recovery.offline.some(
-                            (entry) => entry.playerId === player.id,
-                        ),
-                ).length,
+                eligiblePlayerCount,
             );
             if (!validation.ok) {
                 return { kind: "none" };
@@ -570,7 +554,7 @@ export const server = (state: GameState) => {
             if (session) {
                 s.setGameSession(session.gameSessionId, session.participants);
             }
-            broadcastRoomState(broadcast);
+            maybeBroadcastRoomState();
             return { kind: "start", gameType: state.activeGameType };
         }
 
@@ -589,9 +573,8 @@ export const server = (state: GameState) => {
 
             state.phase = "lobby";
             state.activeGameType = null;
-            state.answers = {};
             s.clearGameSession();
-            broadcastRoomState(broadcast);
+            maybeBroadcastRoomState();
             return { kind: "return_to_lobby" };
         }
 
@@ -606,25 +589,12 @@ export const server = (state: GameState) => {
             }
 
             participant.status = "left_game";
-            broadcastRoomState(broadcast);
+            maybeBroadcastRoomState();
             return {
                 kind: "leave_game",
                 gameType: state.activeGameType,
                 playerId,
             };
-        }
-
-        if (type === "answer") {
-            s.saveAnswer(playerId, parsed.data.answer);
-            broadcast(
-                encodeServerMessage({
-                    type: "player_answered",
-                    data: {
-                        players: s.getPlayers(),
-                        answers: s.getAnswers(),
-                    },
-                }),
-            );
         }
 
         return { kind: "none" };
@@ -695,16 +665,6 @@ export const server = (state: GameState) => {
             return participant;
         },
 
-        saveAnswer: (playerId: PlayerId, answer: string) => {
-            state.answers = {
-                ...state.answers,
-                [playerId]: answer,
-            };
-            return state.answers;
-        },
-
-        getAnswers: () => state.answers,
-
         processClientMessage,
 
         processMessage: async (
@@ -715,6 +675,8 @@ export const server = (state: GameState) => {
                     gameSessionId: string;
                     participants: GameParticipant[];
                 };
+                isPlayerConnected?: (playerId: PlayerId) => boolean;
+                skipBroadcast?: boolean;
             },
         ): Promise<RoomProcessResult> => {
             const parsed: ClientMessage | null = await Effect.runPromise(

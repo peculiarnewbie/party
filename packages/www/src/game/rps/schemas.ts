@@ -12,7 +12,6 @@ import {
     nonNegativeIntSchema,
     serverMessageWithData,
 } from "~/game/shared/wire-schemas";
-import { rpsEventSchema, type RpsEvent, type RpsHiddenData } from "./events";
 import {
     rpsChoices,
     rpsBestOfValues,
@@ -131,8 +130,6 @@ export const rpsPlayerViewSchema = Schema.Struct({
     needsToThrow: Schema.mutableKey(Schema.Boolean),
 });
 
-const faceValueSchema = rpsChoiceSchema;
-
 export const rpsResultSchema = Schema.Union([
     Schema.Struct({
         type: Schema.mutableKey(Schema.Literal("error")),
@@ -159,61 +156,7 @@ export const rpsResultSchema = Schema.Union([
 ]);
 
 export const rpsGameOverPayloadSchema = Schema.Struct({
-    winnerId: Schema.mutableKey(Schema.String),
-});
-
-const rpsHiddenDataWireSchema = Schema.Struct({
-    type: Schema.mutableKey(Schema.Literal("throw_choice")),
-    choice: Schema.mutableKey(rpsChoiceSchema),
-});
-
-const rpsSnapshotMessageSchema = Schema.Struct({
-    type: Schema.mutableKey(Schema.Literal("rps:snapshot")),
-    index: Schema.mutableKey(nonNegativeIntSchema),
-    data: Schema.mutableKey(rpsStateSchema),
-});
-
-const rpsEventMessageSchema = Schema.Struct({
-    type: Schema.mutableKey(Schema.Literal("rps:event")),
-    index: Schema.mutableKey(nonNegativeIntSchema),
-    data: Schema.mutableKey(rpsEventSchema),
-});
-
-const rpsHiddenMessageSchema = Schema.Struct({
-    type: Schema.mutableKey(Schema.Literal("rps:hidden")),
-    index: Schema.mutableKey(nonNegativeIntSchema),
-    data: Schema.mutableKey(rpsHiddenDataWireSchema),
-});
-
-export const rpsSyncResponseMessageSchema = Schema.Struct({
-    type: Schema.mutableKey(Schema.Literal("rps:sync_response")),
-    snapshot: Schema.mutableKey(
-        Schema.Struct({
-            index: Schema.mutableKey(nonNegativeIntSchema),
-            data: Schema.mutableKey(rpsStateSchema),
-        }),
-    ),
-    events: Schema.mutableKey(
-        Schema.mutable(
-            Schema.Array(
-                Schema.Struct({
-                    index: Schema.mutableKey(nonNegativeIntSchema),
-                    type: Schema.mutableKey(Schema.String),
-                    data: Schema.mutableKey(rpsEventSchema),
-                }),
-            ),
-        ),
-    ),
-    hidden: Schema.mutableKey(
-        Schema.mutable(
-            Schema.Array(
-                Schema.Struct({
-                    index: Schema.mutableKey(nonNegativeIntSchema),
-                    data: Schema.mutableKey(rpsHiddenDataWireSchema),
-                }),
-            ),
-        ),
-    ),
+    winnerId: Schema.mutableKey(Schema.NullOr(Schema.String)),
 });
 
 export const rpsServerMessageSchema = Schema.Union([
@@ -221,10 +164,6 @@ export const rpsServerMessageSchema = Schema.Union([
     serverMessageWithData("rps:action", rpsResultSchema),
     serverMessageWithData("rps:error", gameErrorPayloadSchema),
     serverMessageWithData("rps:game_over", rpsGameOverPayloadSchema),
-    rpsSnapshotMessageSchema,
-    rpsEventMessageSchema,
-    rpsHiddenMessageSchema,
-    rpsSyncResponseMessageSchema,
 ]);
 
 export type RpsChoice = SchemaType<typeof rpsChoiceSchema>;
@@ -244,10 +183,6 @@ export type RpsResult = SchemaType<typeof rpsResultSchema>;
 export type RpsGameOverPayload = SchemaType<typeof rpsGameOverPayloadSchema>;
 export type RpsServerMessage = SchemaType<typeof rpsServerMessageSchema>;
 export type RpsSideMessage = Exclude<RpsServerMessage, { type: "rps:state" }>;
-export type RpsSyncResponse = Omit<
-    SchemaType<typeof rpsSyncResponseMessageSchema>,
-    "type"
->;
 
 export const decodeRpsPlayerView = createPlayerViewDecoder(rpsPlayerViewSchema);
 export function decodeRpsSideMessage(raw: unknown): RpsSideMessage | null {

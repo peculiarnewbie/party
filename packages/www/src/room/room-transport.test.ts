@@ -170,4 +170,54 @@ describe("room reconnection", () => {
         flush();
         expect(transport.status()).toBe("connected");
     });
+
+    it("uses the updated playerName in identify after reconnect", async () => {
+        ready();
+        expect(JSON.parse(socket().sent[1])).toMatchObject({
+            type: "identify",
+            playerName: "Alex",
+        });
+
+        transport.setPlayerName("Jordan");
+        socket().close();
+        await vi.advanceTimersByTimeAsync(1400);
+        ready();
+
+        expect(TestSocket.instances).toHaveLength(2);
+        expect(JSON.parse(socket().sent[1])).toMatchObject({
+            type: "identify",
+            playerName: "Jordan",
+        });
+    });
+
+    it("clears cached latest messages by predicate or completely", () => {
+        ready();
+        socket().receive({
+            type: "room_state",
+            data: { gameSessionId: "session-1" },
+        });
+        socket().receive({
+            type: "poker:state",
+            data: { handNumber: 1 },
+        });
+        socket().receive({
+            type: "quiz:state",
+            data: { players: [], answers: {}, myAnswer: null },
+        });
+
+        expect(transport.latest("room_state")).not.toBeNull();
+        expect(transport.latest("poker:state")).not.toBeNull();
+        expect(transport.latest("quiz:state")).not.toBeNull();
+
+        transport.clearLatest(
+            (type) => type.startsWith("poker:") || type.startsWith("quiz:"),
+        );
+
+        expect(transport.latest("room_state")).not.toBeNull();
+        expect(transport.latest("poker:state")).toBeNull();
+        expect(transport.latest("quiz:state")).toBeNull();
+
+        transport.clearLatest();
+        expect(transport.latest("room_state")).toBeNull();
+    });
 });

@@ -174,11 +174,16 @@ test.describe("poker-live", () => {
                 for (const raw of received) {
                     const message = JSON.parse(raw);
                     expect(message.type).toBe("display:state");
-                    if (message.data.poker) {
-                        expect(message.data.poker).not.toHaveProperty(
+                    if (
+                        message.data.game?.type === "poker" ||
+                        message.data.game?.type === "backwards_poker"
+                    ) {
+                        expect(message.data.game.view).not.toHaveProperty(
                             "myHoleCards",
                         );
-                        expect(message.data.poker).not.toHaveProperty("deck");
+                        expect(message.data.game.view).not.toHaveProperty(
+                            "deck",
+                        );
                     }
                 }
                 await page.getByTestId("poker-end-button").click();

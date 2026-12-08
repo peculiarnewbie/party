@@ -100,19 +100,37 @@ describe("Party mode display connections", () => {
                 playerName: "Alice",
                 data: {},
             });
-            const start = Schema.decodeUnknownSync(displayMessageSchema)(
+            const getPokerDisplayGame = (message: unknown) => {
+                const decoded =
+                    Schema.decodeUnknownSync(displayMessageSchema)(message);
+                const game = decoded.data.game;
+                if (
+                    game &&
+                    (game.type === "poker" ||
+                        game.type === "backwards_poker") &&
+                    game.type === gameType
+                ) {
+                    return game;
+                }
+                return null;
+            };
+            const start = getPokerDisplayGame(
                 await display.waitForMessage(
-                    (message) => message.data.poker !== null,
+                    (message) => getPokerDisplayGame(message) !== null,
                 ),
             );
-            expect(start.data.poker?.players).toHaveLength(2);
+            if (!start) {
+                throw new Error("Expected poker game view on display");
+            }
+            expect(start.type).toBe(gameType);
+            expect(start.view.players).toHaveLength(2);
             expect(
-                start.data.poker?.players.every(
+                start.view.players.every(
                     (player) => player.visibleHoleCards.length === 0,
                 ),
             ).toBe(true);
-            expect(start.data.poker).not.toHaveProperty("myHoleCards");
-            expect(start.data.poker).not.toHaveProperty("deck");
+            expect(start.view).not.toHaveProperty("myHoleCards");
+            expect(start.view).not.toHaveProperty("deck");
             const playerMessage = await alice.waitForMessage(
                 (message) => message.type === "poker:state",
             );
@@ -130,7 +148,7 @@ describe("Party mode display connections", () => {
                 playerView.players.find((player) => player.id === "alice")
                     ?.visibleHoleCards,
             ).toEqual([]);
-            const actorId = start.data.poker?.actingPlayerId;
+            const actorId = start.view.actingPlayerId;
             const actor = actorId === "alice" ? alice : bob;
             actor.send({
                 type: "poker:act",
@@ -140,25 +158,22 @@ describe("Party mode display connections", () => {
             });
             await display.waitForMessage(
                 (message) =>
-                    Schema.decodeUnknownSync(displayMessageSchema)(message).data
-                        .poker?.street === "hand_over",
+                    getPokerDisplayGame(message)?.view.street === "hand_over",
             );
             display.close();
             const reconnected = await connectDisplay(roomId);
-            const snapshot = Schema.decodeUnknownSync(displayMessageSchema)(
-                reconnected.messages[0],
-            );
-            expect(snapshot.data.poker?.street).toBe("hand_over");
-            const nextHand = Schema.decodeUnknownSync(displayMessageSchema)(
+            const snapshot = getPokerDisplayGame(reconnected.messages[0]);
+            expect(snapshot?.type).toBe(gameType);
+            expect(snapshot?.view.street).toBe("hand_over");
+            const nextHand = getPokerDisplayGame(
                 await reconnected.waitForMessage(
                     (message) =>
-                        Schema.decodeUnknownSync(displayMessageSchema)(message)
-                            .data.poker?.handNumber === 2,
+                        getPokerDisplayGame(message)?.view.handNumber === 2,
                     { timeoutMs: 7000 },
                 ),
             );
             expect(
-                nextHand.data.poker?.players.every(
+                nextHand?.view.players.every(
                     (player) => player.visibleHoleCards.length === 0,
                 ),
             ).toBe(true);

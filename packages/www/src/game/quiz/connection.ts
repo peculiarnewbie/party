@@ -1,20 +1,14 @@
-import type { Player } from "~/game";
 import type { GameConnection } from "../connection";
+import type { QuizPlayerView } from "./schemas";
 
-export type QuizPlayerView = null;
+export type { QuizPlayerView };
 
 export type QuizClientOutgoing = {
-    type: "answer";
+    type: "quiz:answer";
     data: { answer: string };
 };
 
-export type QuizSideEvent = {
-    type: "player_answered";
-    data: {
-        players: Player[];
-        answers: Record<string, string>;
-    };
-};
+export type QuizSideEvent = never;
 
 export type QuizConnection = GameConnection<
     QuizPlayerView,

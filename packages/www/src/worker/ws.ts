@@ -1,4 +1,3 @@
-import { getTableView as getSixNimmtTableView } from "~/game/six-nimmt/views";
 import { DurableObject } from "cloudflare:workers";
 import { Effect, Schema } from "effect";
 import {
@@ -7,7 +6,6 @@ import {
     type GameState,
     decodeClientMessage,
     encodeServerMessage,
-    isPokerGameType,
     server,
 } from "~/game";
 import {
@@ -23,7 +21,6 @@ import {
     type PersistedGameSnapshot,
 } from "~/worker/room-storage";
 import {
-    decodeGameClientMessageOrNull,
     RoomMessageDecodeError,
     formatUnknownError,
 } from "~/effect/schema-helpers";
@@ -34,35 +31,19 @@ import {
     type GameAdapterContext,
 } from "~/worker/game-adapter";
 import {
+    buildGameDisplayPayload,
+    getServerGameModule,
+} from "~/worker/game-registry";
+import {
     createPlayerCapability,
     hashPlayerCapability,
     verifyPlayerCapability,
 } from "~/worker/player-capability";
 
-import { makeRpsRpcHandler } from "./rps-rpc";
-import { RpsRequestError, rpsCommandSchema } from "~/game/rps/rpc";
-import {
-    rpsServerMessageSchema,
-    type RpsServerMessage,
-} from "~/game/rps/schemas";
-import type { RpsClientMessage } from "~/game/rps/messages";
-import { getPokerTableView } from "~/game/poker/table-view";
 import {
     displayMessageSchema,
     type DisplayState,
 } from "~/room/display-protocol";
-
-import { getFlip7TableView } from "~/game/flip-7/table-view";
-import { getBlackjackTableView } from "~/game/blackjack/table-view";
-import { getPerudoTableView } from "~/game/perudo/table-view";
-import { getHerdTableView } from "~/game/herd/table-view";
-import { getFunFactsTableView } from "~/game/fun-facts/table-view";
-import { getCheeseThiefTableView } from "~/game/cheese-thief/table-view";
-import { getSkullTableView } from "~/game/skull/table-view";
-import { getGoFishTableView } from "~/game/go-fish/table-view";
-import { getYahtzeeTableView } from "~/game/yahtzee/table-view";
-import { getSpicyTableView } from "~/game/spicy/table-view";
-import { getCockroachPokerTableView } from "~/game/cockroach-poker/table-view";
 
 const HIBERNATION_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 const MAX_WEBSOCKET_MESSAGE_BYTES = 64 * 1024;
@@ -72,6 +53,32 @@ type RoomSession = {
     playerId: string | null;
     authenticated: boolean;
     lastSeen?: number;
+};
+
+type OutboxEntry =
+    | { kind: "broadcast"; message: string }
+    | { kind: "sendTo"; playerId: string; message: string }
+    | { kind: "sendToSocket"; socket: WebSocket; message: string }
+    | { kind: "room_state" }
+    | { kind: "room_state_to_socket"; socket: WebSocket };
+
+type TurnState = {
+    roomDirty: boolean;
+    snapshotDirty: boolean;
+    displayDirty: boolean;
+    alarmDirty: boolean;
+    broadcastRoomStateDirty: boolean;
+    customSqlWrites: Array<() => void>;
+    outbox: OutboxEntry[];
+};
+
+type DurableGameTimer = {
+    deadline: number;
+    onElapsed: (
+        broadcast: (msg: string) => void,
+        sendTo: (playerId: string, msg: string) => void,
+    ) => void;
+    timeoutId: ReturnType<typeof setTimeout> | null;
 };
 
 function isRoomSession(value: unknown): value is RoomSession {
@@ -99,6 +106,9 @@ export class GameRoom extends DurableObject {
     cachedAdapter: GameAdapter | null;
     cachedAdapterGameType: string | null;
     messageQueue: Promise<void>;
+    activeTurn: TurnState | null;
+    cachedAlarmTime: number | null | undefined;
+    gameTimer: DurableGameTimer | null;
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
@@ -111,6 +121,20 @@ export class GameRoom extends DurableObject {
         this.cachedAdapter = null;
         this.cachedAdapterGameType = null;
         this.messageQueue = Promise.resolve();
+        this.activeTurn = null;
+        this.cachedAlarmTime = undefined;
+        this.gameTimer = null;
+        if (
+            typeof WebSocketRequestResponsePair !== "undefined" &&
+            typeof this.ctx.setWebSocketAutoResponse === "function"
+        ) {
+            this.ctx.setWebSocketAutoResponse(
+                new WebSocketRequestResponsePair(
+                    '{"type":"room_ping"}',
+                    '{"type":"room_pong","data":{}}',
+                ),
+            );
+        }
         for (const ws of this.ctx.getWebSockets()) {
             const attachment = ws.deserializeAttachment();
             if (attachment?.role === "display") {
@@ -148,31 +172,232 @@ export class GameRoom extends DurableObject {
                 this.gameStateHolder.current = null;
                 return;
             }
+            let startupMutated = false;
             if (
                 this.state.phase === "hibernated" &&
                 this.state.recovery.cleanupAt === null
             ) {
+                const storedAlarm =
+                    (await this.ctx.storage.getAlarm?.()) ?? null;
+                this.cachedAlarmTime = storedAlarm;
                 this.state.recovery.cleanupAt =
-                    (await this.ctx.storage.getAlarm()) ??
-                    Date.now() + HIBERNATION_TIMEOUT_MS;
+                    storedAlarm ?? Date.now() + HIBERNATION_TIMEOUT_MS;
+                startupMutated = true;
             }
             for (const player of this.state.players) {
-                if (!this.playerSockets.has(player.id))
-                    this.markPlayerOffline(player.id);
+                if (!this.playerSockets.has(player.id)) {
+                    if (this.markPlayerOffline(player.id)) {
+                        startupMutated = true;
+                    }
+                }
             }
             if (
                 this.state.phase === "playing" &&
                 !this.hasConnectedParticipants()
-            )
-                await this.hibernateRoom();
-            this.persistAllState();
-            await this.scheduleAlarm();
+            ) {
+                this.clearCachedAdapter();
+                this.state.phase = "hibernated";
+                this.state.recovery.cleanupAt =
+                    Date.now() + HIBERNATION_TIMEOUT_MS;
+                startupMutated = true;
+            }
+            if (startupMutated) {
+                this.persistAllState();
+                await this.reconcileAlarm();
+            }
+        });
+    }
+
+    private enqueue<T>(task: () => Promise<T> | T): Promise<T> {
+        const work = this.messageQueue.then(async () => {
+            await this.ready;
+            return task();
+        });
+        this.messageQueue = work.then(
+            () => undefined,
+            () => undefined,
+        );
+        return work;
+    }
+
+    private async runTurn<T>(
+        fn: (turn: TurnState) => Promise<T> | T,
+    ): Promise<T> {
+        if (this.activeTurn) {
+            return fn(this.activeTurn);
+        }
+
+        const turn: TurnState = {
+            roomDirty: false,
+            snapshotDirty: false,
+            displayDirty: false,
+            alarmDirty: false,
+            broadcastRoomStateDirty: false,
+            customSqlWrites: [],
+            outbox: [],
+        };
+        this.activeTurn = turn;
+        let result: T;
+        try {
+            result = await fn(turn);
+            const needsTransaction =
+                turn.roomDirty ||
+                turn.snapshotDirty ||
+                turn.customSqlWrites.length > 0;
+            if (needsTransaction) {
+                this.ctx.storage.transactionSync(() => {
+                    if (turn.roomDirty) {
+                        runObservedSync(
+                            persistRoomStateToStorage(this.ctx, this.state),
+                            "game-room.snapshot.persist",
+                            this.roomLogContext({
+                                component: "room-storage",
+                                operation: "game-room.snapshot.persist",
+                                result: "room_state",
+                            }),
+                        );
+                    }
+                    if (turn.snapshotDirty) {
+                        const snapshot = this.getCurrentGameSnapshot();
+                        runObservedSync(
+                            persistSnapshotToStorage(this.ctx, snapshot),
+                            "game-room.snapshot.persist",
+                            this.roomLogContext({
+                                component: "room-storage",
+                                operation: "game-room.snapshot.persist",
+                                result: snapshot
+                                    ? "snapshot"
+                                    : "snapshot_cleared",
+                            }),
+                        );
+                    }
+                    for (const write of turn.customSqlWrites) {
+                        write();
+                    }
+                });
+            }
+        } catch (error) {
+            this.activeTurn = null;
+            this.clearCachedAdapter();
+            this.loadPersistedState();
+            throw error;
+        }
+
+        this.activeTurn = null;
+
+        let encodedRoomState: string | null = null;
+        const getRoomStateMessage = () => {
+            if (encodedRoomState === null) {
+                encodedRoomState = this.roomStateMessage();
+            }
+            return encodedRoomState;
+        };
+
+        for (const entry of turn.outbox) {
+            if (entry.kind === "broadcast") {
+                this.broadcastNow(entry.message);
+            } else if (entry.kind === "sendTo") {
+                this.sendToNow(entry.playerId, entry.message);
+            } else if (entry.kind === "sendToSocket") {
+                this.sendSocket(entry.socket, entry.message);
+            } else if (entry.kind === "room_state") {
+                this.broadcastNow(getRoomStateMessage());
+            } else if (
+                entry.kind === "room_state_to_socket" &&
+                !(
+                    turn.broadcastRoomStateDirty &&
+                    this.sessions.has(entry.socket)
+                )
+            ) {
+                this.sendSocket(entry.socket, getRoomStateMessage());
+            }
+        }
+
+        if (
+            (turn.roomDirty || turn.snapshotDirty || turn.displayDirty) &&
+            this.displaySockets.size > 0
+        ) {
+            this.broadcastDisplayState();
+        }
+
+        if (turn.alarmDirty) {
+            await this.reconcileAlarm();
+        }
+
+        return result;
+    }
+
+    private clearDurableGameTimer() {
+        if (
+            this.gameTimer?.timeoutId !== null &&
+            this.gameTimer?.timeoutId !== undefined
+        ) {
+            clearTimeout(this.gameTimer.timeoutId);
+        }
+        const hadTimer = this.gameTimer !== null || this.clearGameTimer !== null;
+        this.gameTimer = null;
+        this.clearGameTimer = null;
+        if (hadTimer && this.activeTurn) {
+            this.activeTurn.alarmDirty = true;
+        }
+    }
+
+    private scheduleDurableGameTimer(
+        delayMs: number,
+        onElapsed: (
+            broadcast: (msg: string) => void,
+            sendTo: (playerId: string, msg: string) => void,
+        ) => void,
+    ): () => void {
+        this.clearDurableGameTimer();
+        const entry: DurableGameTimer = {
+            deadline: Date.now() + delayMs,
+            onElapsed,
+            timeoutId: null,
+        };
+        entry.timeoutId = setTimeout(() => {
+            if (this.gameTimer !== entry) return;
+            const work = this.enqueue(() => this.runDueGameTimer(entry));
+            this.ctx.waitUntil?.(work);
+        }, delayMs);
+        this.gameTimer = entry;
+        const cancel = () => {
+            if (this.gameTimer === entry) {
+                this.clearDurableGameTimer();
+            }
+        };
+        this.clearGameTimer = cancel;
+        if (this.activeTurn) {
+            this.activeTurn.alarmDirty = true;
+        } else {
+            void this.reconcileAlarm();
+        }
+        return cancel;
+    }
+
+    private async runDueGameTimer(expectedEntry?: DurableGameTimer) {
+        await this.runTurn((turn) => {
+            const entry = this.gameTimer;
+            if (!entry) return;
+            if (expectedEntry && entry !== expectedEntry) return;
+            if (this.state.phase !== "playing") {
+                this.clearDurableGameTimer();
+                turn.alarmDirty = true;
+                return;
+            }
+            this.clearDurableGameTimer();
+            turn.alarmDirty = true;
+
+            const { broadcast, sendTo } = this.createSocketOperations();
+            entry.onElapsed(broadcast, sendTo);
+            turn.snapshotDirty = true;
+            turn.displayDirty = true;
         });
     }
 
     activeAdapter(adapterCtx?: GameAdapterContext): GameAdapter | null {
         const gameType = this.state.activeGameType;
-        if (!gameType || gameType === "quiz") return null;
+        if (!gameType) return null;
 
         if (this.cachedAdapter && this.cachedAdapterGameType === gameType) {
             return this.cachedAdapter;
@@ -189,8 +414,7 @@ export class GameRoom extends DurableObject {
     }
 
     clearCachedAdapter() {
-        this.clearGameTimer?.();
-        this.clearGameTimer = null;
+        this.clearDurableGameTimer();
         this.cachedAdapter = null;
         this.cachedAdapterGameType = null;
     }
@@ -255,6 +479,11 @@ export class GameRoom extends DurableObject {
     }
 
     persistRoomState() {
+        if (this.activeTurn) {
+            this.activeTurn.roomDirty = true;
+            this.activeTurn.displayDirty = true;
+            return;
+        }
         runObservedSync(
             persistRoomStateToStorage(this.ctx, this.state),
             "game-room.snapshot.persist",
@@ -269,7 +498,7 @@ export class GameRoom extends DurableObject {
 
     getCurrentGameSnapshot(): PersistedGameSnapshot | null {
         const gameType = this.state.activeGameType;
-        if (!gameType || gameType === "quiz" || !this.gameStateHolder.current) {
+        if (!gameType || !this.gameStateHolder.current) {
             return null;
         }
 
@@ -280,6 +509,11 @@ export class GameRoom extends DurableObject {
     }
 
     persistGameSnapshot() {
+        if (this.activeTurn) {
+            this.activeTurn.snapshotDirty = true;
+            this.activeTurn.displayDirty = true;
+            return;
+        }
         const snapshot = this.getCurrentGameSnapshot();
         runObservedSync(
             persistSnapshotToStorage(this.ctx, snapshot),
@@ -295,58 +529,9 @@ export class GameRoom extends DurableObject {
 
     displayStateMessage() {
         const snapshot = this.getCurrentGameSnapshot();
-        let game: DisplayState["game"] = null;
-        if (this.state.phase === "playing") {
-            switch (snapshot?.gameType) {
-                case "go_fish":
-                    game = { type: "go_fish", view: getGoFishTableView(snapshot.state) };
-                    break;
-                case "yahtzee": {
-                    const view = getYahtzeeTableView(snapshot.state);
-                    if (view) game = { type: "yahtzee", view };
-                    break;
-                }
-                case "skull":
-                    game = { type: "skull", view: getSkullTableView(snapshot.state) };
-                    break;
-                case "spicy":
-                    game = { type: "spicy", view: getSpicyTableView(snapshot.state) };
-                    break;
-                case "cockroach_poker":
-                    game = { type: "cockroach_poker", view: getCockroachPokerTableView(snapshot.state) };
-                    break;
-                case "cheese_thief":
-                    game = { type: "cheese_thief", view: getCheeseThiefTableView(snapshot.state) };
-                    break;
-                case "herd":
-                    game = { type: "herd", view: getHerdTableView(snapshot.state) };
-                    break;
-                case "fun_facts":
-                    game = { type: "fun_facts", view: getFunFactsTableView(snapshot.state) };
-                    break;
-                case "six_nimmt":
-                    game = { type: "six_nimmt", view: getSixNimmtTableView(snapshot.state) };
-                    break;
-                case "flip_7":
-                    game = {
-                        type: "flip_7",
-                        view: getFlip7TableView(snapshot.state),
-                    };
-                    break;
-                case "blackjack":
-                    game = {
-                        type: "blackjack",
-                        view: getBlackjackTableView(snapshot.state),
-                    };
-                    break;
-                case "perudo":
-                    game = {
-                        type: "perudo",
-                        view: getPerudoTableView(snapshot.state),
-                    };
-                    break;
-            }
-        }
+        const game = buildGameDisplayPayload(
+            this.state.phase === "playing" ? snapshot : null,
+        );
         const data: DisplayState = {
             game,
             recovery: this.state.recovery,
@@ -354,12 +539,6 @@ export class GameRoom extends DurableObject {
             selectedGameType: this.state.selectedGameType,
             activeGameType: this.state.activeGameType,
             players: this.state.players.map(({ id, name }) => ({ id, name })),
-            poker:
-                this.state.phase === "playing" &&
-                (snapshot?.gameType === "poker" ||
-                    snapshot?.gameType === "backwards_poker")
-                    ? getPokerTableView(snapshot.state)
-                    : null,
         };
         return JSON.stringify(
             Schema.encodeSync(displayMessageSchema)({
@@ -382,8 +561,34 @@ export class GameRoom extends DurableObject {
     }
 
     persistAllState() {
-        this.persistRoomState();
-        this.persistGameSnapshot();
+        if (this.activeTurn) {
+            this.activeTurn.roomDirty = true;
+            this.activeTurn.snapshotDirty = true;
+            this.activeTurn.displayDirty = true;
+            return;
+        }
+        const snapshot = this.getCurrentGameSnapshot();
+        this.ctx.storage.transactionSync(() => {
+            runObservedSync(
+                persistRoomStateToStorage(this.ctx, this.state),
+                "game-room.snapshot.persist",
+                this.roomLogContext({
+                    component: "room-storage",
+                    operation: "game-room.snapshot.persist",
+                    result: "room_state",
+                }),
+            );
+            runObservedSync(
+                persistSnapshotToStorage(this.ctx, snapshot),
+                "game-room.snapshot.persist",
+                this.roomLogContext({
+                    component: "room-storage",
+                    operation: "game-room.snapshot.persist",
+                    result: snapshot ? "snapshot" : "snapshot_cleared",
+                }),
+            );
+        });
+        this.broadcastDisplayState();
     }
 
     async scheduleHibernationCleanup() {
@@ -393,6 +598,9 @@ export class GameRoom extends DurableObject {
     }
 
     async clearHibernationCleanup() {
+        if (this.state.recovery.cleanupAt === null) {
+            return;
+        }
         this.state.recovery.cleanupAt = null;
         this.persistRoomState();
         await this.scheduleAlarm();
@@ -411,14 +619,15 @@ export class GameRoom extends DurableObject {
 
         this.clearCachedAdapter();
         this.state.phase = "hibernated";
+        this.state.recovery.cleanupAt = Date.now() + HIBERNATION_TIMEOUT_MS;
         this.persistAllState();
-        await this.scheduleHibernationCleanup();
+        await this.scheduleAlarm();
     }
 
     async restartRoom() {
         this.resetRoom();
-        await this.clearHibernationCleanup();
         this.persistAllState();
+        await this.scheduleAlarm();
     }
 
     getGameParticipant(playerId: string) {
@@ -489,33 +698,78 @@ export class GameRoom extends DurableObject {
         try {
             ws.send(message);
         } catch {
-            const work = this.messageQueue.then(() =>
-                this.handleSocketDisconnect(ws),
-            );
-            this.messageQueue = work.catch(() => undefined);
-            this.ctx.waitUntil(work);
+            const work = this.enqueue(() => this.handleSocketDisconnect(ws));
+            this.ctx.waitUntil?.(work);
         }
     }
 
-    broadcast(msg: string) {
+    private broadcastNow(msg: string) {
         this.sessions.forEach((_, ws) => this.sendSocket(ws, msg));
     }
 
-    sendTo(playerId: string, msg: string) {
+    private sendToNow(playerId: string, msg: string) {
         this.playerSockets
             .get(playerId)
             ?.forEach((ws) => this.sendSocket(ws, msg));
+    }
+
+    broadcast(msg: string) {
+        if (this.activeTurn) {
+            this.activeTurn.outbox.push({ kind: "broadcast", message: msg });
+            return;
+        }
+        this.broadcastNow(msg);
+    }
+
+    sendTo(playerId: string, msg: string) {
+        if (this.activeTurn) {
+            this.activeTurn.outbox.push({
+                kind: "sendTo",
+                playerId,
+                message: msg,
+            });
+            return;
+        }
+        this.sendToNow(playerId, msg);
+    }
+
+    private sendToSocket(ws: WebSocket, msg: string) {
+        if (this.activeTurn) {
+            this.activeTurn.outbox.push({
+                kind: "sendToSocket",
+                socket: ws,
+                message: msg,
+            });
+            return;
+        }
+        this.sendSocket(ws, msg);
     }
 
     createSocketOperations() {
         const broadcast = (msg: string) => this.broadcast(msg);
         const sendTo = (playerId: string, msg: string) =>
             this.sendTo(playerId, msg);
+        const sendToSocket = (ws: WebSocket, msg: string) =>
+            this.sendToSocket(ws, msg);
         const broadcastRoomState = () => {
-            broadcast(this.roomStateMessage());
+            if (this.activeTurn) {
+                if (!this.activeTurn.broadcastRoomStateDirty) {
+                    this.activeTurn.broadcastRoomStateDirty = true;
+                    this.activeTurn.outbox.push({ kind: "room_state" });
+                }
+                return;
+            }
+            this.broadcastNow(this.roomStateMessage());
         };
         const sendRoomStateToSocket = (ws: WebSocket) => {
-            ws.send(this.roomStateMessage());
+            if (this.activeTurn) {
+                this.activeTurn.outbox.push({
+                    kind: "room_state_to_socket",
+                    socket: ws,
+                });
+                return;
+            }
+            this.sendSocket(ws, this.roomStateMessage());
         };
         const getStoredPlayerName = (playerId: string) =>
             this.state.players.find((player) => player.id === playerId)?.name ??
@@ -543,15 +797,7 @@ export class GameRoom extends DurableObject {
             });
         };
 
-        let getAdapter: () => GameAdapter | null;
         const adapterCtx: GameAdapterContext = {
-            endGameAndPersist: (broadcast, sendTo) => {
-                const adapter = getAdapter();
-                if (adapter) {
-                    adapter.endGame(broadcast, sendTo);
-                }
-                this.persistGameSnapshot();
-            },
             persistGameSnapshot: () => {
                 this.persistGameSnapshot();
             },
@@ -559,8 +805,10 @@ export class GameRoom extends DurableObject {
             setGameTimer: (clearFn) => {
                 this.clearGameTimer = clearFn;
             },
+            scheduleGameTimer: (delayMs, onElapsed) =>
+                this.scheduleDurableGameTimer(delayMs, onElapsed),
         };
-        getAdapter = () => {
+        const getAdapter = () => {
             const adapter = this.activeAdapter(adapterCtx);
             adapter?.resumeGame?.(broadcast, sendTo);
             return adapter;
@@ -598,25 +846,51 @@ export class GameRoom extends DurableObject {
             rehydrateConnectedParticipants,
             sendRoomStateToSocket,
             sendTo,
+            sendToSocket,
         };
     }
 
     async scheduleAlarm() {
-        const deadlines =
+        if (this.activeTurn) {
+            this.activeTurn.alarmDirty = true;
+            return;
+        }
+        await this.reconcileAlarm();
+    }
+
+    async reconcileAlarm() {
+        const deadlines: Array<number | null> =
             this.state.phase === "hibernated"
                 ? [this.state.recovery.cleanupAt]
                 : this.state.recovery.offline
                       .filter((entry) => entry.status === "waiting")
                       .map((entry) => entry.deadline);
+        if (this.state.phase === "playing" && this.gameTimer) {
+            deadlines.push(this.gameTimer.deadline);
+        }
         for (const session of this.sessions.values()) {
             if (session.lastSeen !== undefined)
                 deadlines.push(session.lastSeen + 90_000);
         }
         const times = deadlines.filter((time): time is number => time !== null);
         const next = times.length ? Math.min(...times) : null;
-        if (next === null) await this.ctx.storage.deleteAlarm();
-        else if ((await this.ctx.storage.getAlarm()) !== next)
+
+        if (this.cachedAlarmTime === undefined) {
+            this.cachedAlarmTime =
+                (await this.ctx.storage.getAlarm?.()) ?? null;
+        }
+
+        if (next === this.cachedAlarmTime) {
+            return;
+        }
+
+        if (next === null) {
+            await this.ctx.storage.deleteAlarm();
+            this.cachedAlarmTime = null;
+        } else {
             await this.ctx.storage.setAlarm(next);
+            this.cachedAlarmTime = next;
+        }
     }
 
     hasConnectedParticipants() {
@@ -628,14 +902,14 @@ export class GameRoom extends DurableObject {
         );
     }
 
-    transferOfflineHost() {
+    transferOfflineHost(): boolean {
         const hostOffline = this.state.recovery.offline.find(
             (entry) => entry.playerId === this.state.hostId,
         );
         const hostExists = this.state.players.some(
             (player) => player.id === this.state.hostId,
         );
-        if (hostExists && hostOffline?.status !== "expired") return;
+        if (hostExists && hostOffline?.status !== "expired") return false;
         const connected = this.state.players.filter((player) =>
             this.playerSockets.has(player.id),
         );
@@ -644,7 +918,7 @@ export class GameRoom extends DurableObject {
                 (player) =>
                     this.getGameParticipant(player.id)?.status === "active",
             ) ?? connected[0];
-        if (!next) return;
+        if (!next || next.id === this.state.hostId) return false;
         this.state.hostId = next.id;
         const snapshot = this.getCurrentGameSnapshot();
         if (snapshot && "hostId" in snapshot.state)
@@ -654,9 +928,10 @@ export class GameRoom extends DurableObject {
         adapter?.setHost?.(next.id);
         for (const playerId of this.playerSockets.keys())
             adapter?.sendStateToPlayer(playerId, sendTo);
+        return true;
     }
 
-    expireDisconnectedPlayer(playerId: string) {
+    expireDisconnectedPlayer(playerId: string): boolean {
         const entry = this.state.recovery.offline.find(
             (entry) => entry.playerId === playerId,
         );
@@ -665,7 +940,7 @@ export class GameRoom extends DurableObject {
             entry.status !== "waiting" ||
             this.playerSockets.has(playerId)
         )
-            return;
+            return false;
         const participant = this.getGameParticipant(playerId);
         if (
             this.state.phase === "playing" &&
@@ -674,8 +949,12 @@ export class GameRoom extends DurableObject {
             const { broadcast, sendTo, getAdapter } =
                 this.createSocketOperations();
             const adapter = getAdapter();
-            if (isPokerGameType(this.state.activeGameType)) {
-                adapter?.expireDisconnect?.(playerId, broadcast, sendTo);
+            const module = getServerGameModule(this.state.activeGameType);
+            if (
+                module?.capabilities?.customDisconnectExpire &&
+                adapter?.expireDisconnect
+            ) {
+                adapter.expireDisconnect(playerId, broadcast, sendTo);
             } else {
                 adapter?.removePlayer(playerId, broadcast, sendTo);
                 participant.status = "sitting_out";
@@ -688,59 +967,96 @@ export class GameRoom extends DurableObject {
                     : current,
         );
         this.transferOfflineHost();
+        return true;
     }
 
     async alarm() {
-        await this.ready;
-        const work = this.messageQueue.then(() => this.processAlarm());
-        this.messageQueue = work.catch(() => undefined);
-        await work;
+        await this.enqueue(() => this.processAlarm());
     }
 
     private async processAlarm() {
-        const now = Date.now();
-        for (const [socket, session] of this.sessions) {
-            if (
-                session.lastSeen !== undefined &&
-                session.lastSeen + 90_000 <= now
-            ) {
-                await this.handleSocketDisconnect(socket);
-                socket.close(4000, "Connection timed out");
-            }
-        }
-        if (this.state.phase === "hibernated") {
-            if (
-                this.state.recovery.cleanupAt !== null &&
-                this.state.recovery.cleanupAt <= now
-            ) {
-                if (this.playerSockets.size > 0) {
-                    await this.scheduleHibernationCleanup();
-                } else {
-                    this.resetRoom();
-                    await this.ctx.storage.deleteAll();
-                    runObservedSync(
-                        ensureSchema(this.ctx),
-                        "game-room.snapshot.persist",
-                        this.roomLogContext(),
-                    );
-                    this.persistAllState();
-                    this.broadcast(this.roomStateMessage());
-                }
-            }
-        } else {
-            for (const entry of this.state.recovery.offline) {
+        await this.runTurn(async (turn) => {
+            this.cachedAlarmTime = undefined;
+            turn.alarmDirty = true;
+            const now = Date.now();
+            const { broadcast, sendTo, broadcastRoomState, getAdapter } =
+                this.createSocketOperations();
+
+            const timedOutSockets: WebSocket[] = [];
+            for (const [socket, session] of this.sessions) {
                 if (
-                    entry.status === "waiting" &&
-                    entry.deadline !== null &&
-                    entry.deadline <= now
+                    session.lastSeen !== undefined &&
+                    session.lastSeen + 90_000 <= now
                 ) {
-                    this.expireDisconnectedPlayer(entry.playerId);
+                    timedOutSockets.push(socket);
                 }
             }
-            this.persistAllState();
-            this.broadcast(this.roomStateMessage());
-        }
-        await this.scheduleAlarm();
+            for (const socket of timedOutSockets) {
+                await this.handleSocketDisconnect(socket);
+                try {
+                    socket.close(4000, "Connection timed out");
+                } catch {
+                    // Ignore already-closed sockets
+                }
+            }
+
+            if (this.state.phase === "hibernated") {
+                if (
+                    this.state.recovery.cleanupAt !== null &&
+                    this.state.recovery.cleanupAt <= now
+                ) {
+                    if (this.playerSockets.size > 0) {
+                        this.state.recovery.cleanupAt =
+                            Date.now() + HIBERNATION_TIMEOUT_MS;
+                        turn.roomDirty = true;
+                        turn.alarmDirty = true;
+                    } else {
+                        this.resetRoom();
+                        await this.ctx.storage.deleteAll();
+                        this.cachedAlarmTime = null;
+                        runObservedSync(
+                            ensureSchema(this.ctx),
+                            "game-room.snapshot.persist",
+                            this.roomLogContext(),
+                        );
+                        turn.roomDirty = true;
+                        turn.snapshotDirty = true;
+                        broadcastRoomState();
+                    }
+                }
+            } else {
+                let expiredAny = false;
+                for (const entry of this.state.recovery.offline) {
+                    if (
+                        entry.status === "waiting" &&
+                        entry.deadline !== null &&
+                        entry.deadline <= now
+                    ) {
+                        if (this.expireDisconnectedPlayer(entry.playerId)) {
+                            expiredAny = true;
+                        }
+                    }
+                }
+                if (expiredAny) {
+                    turn.roomDirty = true;
+                    turn.snapshotDirty = true;
+                    broadcastRoomState();
+                }
+
+                if (this.state.phase === "playing") {
+                    if (this.gameTimer && this.gameTimer.deadline <= now) {
+                        const entry = this.gameTimer;
+                        this.clearDurableGameTimer();
+                        entry.onElapsed(broadcast, sendTo);
+                        turn.snapshotDirty = true;
+                        turn.displayDirty = true;
+                        turn.alarmDirty = true;
+                    } else if (!this.gameTimer) {
+                        getAdapter();
+                    }
+                }
+            }
+        });
     }
 
     roomStateMessage() {
@@ -750,242 +1066,54 @@ export class GameRoom extends DurableObject {
         });
     }
 
-    private rpsRpc(request: Request): Promise<Response> {
-        const playerId = request.headers.get("X-Player-Id") ?? "";
-        const token =
-            request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
-        const room = this;
-        const authenticate = Effect.fn("Room.authenticateRps")(function* (
-            gameSessionId: string,
-        ) {
-            const hash = yield* loadPlayerCapabilityHash(
-                room.ctx,
-                playerId,
-            ).pipe(Effect.orDie);
-            if (
-                !hash ||
-                !(yield* Effect.promise(() =>
-                    verifyPlayerCapability(token, hash),
-                ))
-            ) {
-                return yield* new RpsRequestError({
-                    reason: "unauthorized",
-                    message: "Reconnect to the room to play.",
-                });
-            }
-            if (
-                room.state.gameSessionId !== gameSessionId ||
-                room.state.activeGameType !== "rps" ||
-                room.state.phase !== "playing"
-            ) {
-                return yield* new RpsRequestError({
-                    reason: "stale_session",
-                    message: "This game has ended. Reconnect to the room.",
-                });
-            }
-            const player = room.state.players.find(
-                (entry) => entry.id === playerId,
-            );
-            if (
-                !player ||
-                room.getGameParticipant(playerId)?.status !== "active"
-            ) {
-                return yield* new RpsRequestError({
-                    reason: "unauthorized",
-                    message: "Join this game before playing.",
-                });
-            }
-            return player;
-        });
-        const execute = (
-            message: RpsClientMessage,
-            receipt?: { id: string; payload: string },
-        ) =>
-            Effect.try({
-                try: () => {
-                    const sql = room.ctx.storage.sql;
-                    sql.exec(
-                        "CREATE TABLE IF NOT EXISTS rps_rpc_receipts (session_id TEXT NOT NULL, player_id TEXT NOT NULL, command_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(session_id, player_id, command_id))",
-                    );
-                    if (receipt) {
-                        const previous = sql
-                            .exec<{
-                                payload: string;
-                            }>(
-                                "SELECT payload FROM rps_rpc_receipts WHERE session_id = ? AND player_id = ? AND command_id = ?",
-                                room.state.gameSessionId,
-                                playerId,
-                                receipt.id,
-                            )
-                            .toArray()[0];
-                        if (previous) {
-                            if (previous.payload !== receipt.payload)
-                                throw new RpsRequestError({
-                                    reason: "rejected",
-                                    message:
-                                        "Command identifier was already used.",
-                                });
-                            return [];
-                        }
-                    }
-                    const outgoing: { playerId?: string; raw: string }[] = [];
-                    const replies: RpsServerMessage[] = [];
-                    const { getAdapter } = room.createSocketOperations();
-                    const adapter = getAdapter();
-                    if (!adapter) throw new Error("RPS adapter unavailable");
-                    room.ctx.storage.transactionSync(() => {
-                        adapter.processMessage(
-                            message,
-                            (raw) => outgoing.push({ raw }),
-                            (target, raw) => {
-                                const decoded = Schema.decodeUnknownSync(
-                                    rpsServerMessageSchema,
-                                )(JSON.parse(raw));
-                                if (target === playerId) {
-                                    if (decoded.type === "rps:error")
-                                        throw new RpsRequestError({
-                                            reason: "rejected",
-                                            message: decoded.data.message,
-                                        });
-                                    replies.push(decoded);
-                                }
-                                outgoing.push({ playerId: target, raw });
-                            },
-                        );
-                        Effect.runSync(
-                            persistSnapshotToStorage(
-                                room.ctx,
-                                room.getCurrentGameSnapshot(),
-                            ),
-                        );
-                        if (receipt) {
-                            sql.exec(
-                                "DELETE FROM rps_rpc_receipts WHERE session_id != ?",
-                                room.state.gameSessionId,
-                            );
-                            sql.exec(
-                                "INSERT INTO rps_rpc_receipts VALUES (?, ?, ?, ?)",
-                                room.state.gameSessionId,
-                                playerId,
-                                receipt.id,
-                                receipt.payload,
-                            );
-                        }
-                    });
-                    for (const entry of outgoing) {
-                        if (entry.playerId)
-                            room.sendTo(entry.playerId, entry.raw);
-                        else room.broadcast(entry.raw);
-                    }
-                    return replies;
-                },
-                catch: (error) => {
-                    room.clearCachedAdapter();
-                    room.loadPersistedState();
-                    return error instanceof RpsRequestError
-                        ? error
-                        : new RpsRequestError({
-                              reason: "unavailable",
-                              message:
-                                  "The move could not be completed. Reconnect to resynchronize.",
-                          });
-                },
-            });
-        return makeRpsRpcHandler({
-            command: Effect.fn("Room.rpsCommand")(function* (input) {
-                const player = yield* authenticate(input.gameSessionId);
-                const command = Schema.decodeUnknownSync(rpsCommandSchema)(
-                    input.command,
-                );
-                yield* execute(
-                    { ...command, playerId, playerName: player.name },
-                    { id: input.commandId, payload: JSON.stringify(command) },
-                );
-            }),
-            sync: Effect.fn("Room.rpsSync")(function* (input) {
-                const player = yield* authenticate(input.gameSessionId);
-                const replies = yield* execute({
-                    type: "rps:sync",
-                    data: input,
-                    playerId,
-                    playerName: player.name,
-                });
-                const sync = replies.find(
-                    (entry) => entry.type === "rps:sync_response",
-                );
-                if (!sync)
-                    return yield* new RpsRequestError({
-                        reason: "unavailable",
-                        message: "Game state is unavailable.",
-                    });
-                return sync;
-            }),
-        })(request);
-    }
-
     async fetch(request: Request): Promise<Response> {
         await this.ready;
-        if (/\/rpc\/?$/.test(new URL(request.url).pathname)) {
-            if (request.method !== "POST")
-                return new Response("Method not allowed", { status: 405 });
-            if (request.headers.get("Origin") !== new URL(request.url).origin)
-                return new Response("Origin not allowed", { status: 403 });
-            if (
-                !request.headers
-                    .get("Content-Type")
-                    ?.startsWith("application/json")
-            )
-                return new Response("Expected JSON", { status: 415 });
-            const work = this.messageQueue.then(() => this.rpsRpc(request));
-            this.messageQueue = work.then(
-                () => undefined,
-                () => undefined,
-            );
-            return work;
-        }
 
-        const webSocketPair = new WebSocketPair();
-        const [client, serverWs] = Object.values(webSocketPair);
+        return this.enqueue(() => {
+            const webSocketPair = new WebSocketPair();
+            const [client, serverWs] = Object.values(webSocketPair);
 
-        this.ctx.acceptWebSocket(serverWs);
+            this.ctx.acceptWebSocket(serverWs);
 
-        if (new URL(request.url).searchParams.get("view") === "display") {
-            serverWs.serializeAttachment({ role: "display" });
-            this.displaySockets.add(serverWs);
-            serverWs.send(this.displayStateMessage());
-            return new Response(null, { status: 101, webSocket: client });
-        }
+            if (new URL(request.url).searchParams.get("view") === "display") {
+                serverWs.serializeAttachment({ role: "display" });
+                this.displaySockets.add(serverWs);
+                serverWs.send(this.displayStateMessage());
+                return new Response(null, { status: 101, webSocket: client });
+            }
 
-        const session: RoomSession = {
-            id: crypto.randomUUID(),
-            playerId: null,
-            authenticated: false,
-        };
-        serverWs.serializeAttachment(session);
-        this.sessions.set(serverWs, session);
+            const session: RoomSession = {
+                id: crypto.randomUUID(),
+                playerId: null,
+                authenticated: false,
+            };
+            serverWs.serializeAttachment(session);
+            this.sessions.set(serverWs, session);
 
-        serverWs.send(this.roomStateMessage());
+            serverWs.send(this.roomStateMessage());
 
-        return new Response(null, {
-            status: 101,
-            webSocket: client,
+            return new Response(null, {
+                status: 101,
+                webSocket: client,
+            });
         });
     }
 
     async webSocketMessage(serverWs: WebSocket, message: string | ArrayBuffer) {
-        const work = this.messageQueue.then(() =>
+        await this.enqueue(() =>
             this.processWebSocketMessage(serverWs, message),
         );
-        this.messageQueue = work.catch(() => undefined);
-        await work;
     }
 
     private async processWebSocketMessage(
         serverWs: WebSocket,
         message: string | ArrayBuffer,
     ) {
-        await this.ready;
         if (this.displaySockets.has(serverWs)) {
+            if (message === '{"type":"room_ping"}') {
+                serverWs.send('{"type":"room_pong","data":{}}');
+                return;
+            }
             serverWs.close(1008, "Party displays are read-only");
             return;
         }
@@ -999,7 +1127,7 @@ export class GameRoom extends DurableObject {
                 session.lastSeen = Date.now();
                 serverWs.serializeAttachment(session);
                 serverWs.send('{"type":"room_pong","data":{}}');
-                await this.scheduleAlarm();
+                await this.reconcileAlarm();
             }
             return;
         }
@@ -1011,750 +1139,875 @@ export class GameRoom extends DurableObject {
             serverWs.close(1009, "Message too large");
             return;
         }
-        const {
-            activateConnectedParticipants,
-            adapterCtx,
-            broadcast,
-            broadcastRoomState,
-            canManageHibernatedRoom,
-            getAdapter,
-            getStoredPlayerName,
-            rehydrateConnectedParticipants,
-            sendRoomStateToSocket,
-            sendTo,
-        } = this.createSocketOperations();
 
-        const program = Effect.gen(() =>
-            function* (this: GameRoom) {
-                const json = yield* Effect.try({
-                    try: () =>
-                        Schema.decodeUnknownSync(Schema.UnknownFromJsonString)(
-                            raw,
-                        ) as Record<string, unknown>,
-                    catch: (error) =>
-                        new RoomMessageDecodeError({
-                            issue: formatUnknownError(error),
-                        }),
-                }).pipe(
-                    Effect.catchTag("RoomMessageDecodeError", (error) =>
-                        Effect.gen(function* () {
-                            yield* Effect.logWarning(
-                                "game-room.message.invalid-json",
+        try {
+            await this.runTurn(async (turn) => {
+                const {
+                    activateConnectedParticipants,
+                    adapterCtx,
+                    broadcast,
+                    broadcastRoomState,
+                    canManageHibernatedRoom,
+                    getAdapter,
+                    getStoredPlayerName,
+                    rehydrateConnectedParticipants,
+                    sendRoomStateToSocket,
+                    sendTo,
+                    sendToSocket,
+                } = this.createSocketOperations();
+
+                const program = Effect.gen(() =>
+                    function* (this: GameRoom) {
+                        const json = yield* Effect.try({
+                            try: () =>
+                                Schema.decodeUnknownSync(
+                                    Schema.fromJsonString(Schema.Unknown),
+                                )(raw) as Record<string, unknown>,
+                            catch: (error) =>
+                                new RoomMessageDecodeError({
+                                    issue: formatUnknownError(error),
+                                }),
+                        }).pipe(
+                            Effect.catchTag(
+                                "RoomMessageDecodeError",
+                                (error) =>
+                                    Effect.gen(function* () {
+                                        yield* Effect.logWarning(
+                                            "game-room.message.invalid-json",
+                                        ).pipe(
+                                            Effect.annotateLogs({
+                                                component: "game-room",
+                                                result: "ignored",
+                                                errorTag: error._tag,
+                                            }),
+                                        );
+                                        return null;
+                                    }),
+                            ),
+                        );
+
+                        if (!json) {
+                            return;
+                        }
+
+                        const messageType =
+                            typeof json.type === "string"
+                                ? json.type
+                                : undefined;
+                        const messagePlayerId =
+                            typeof json.playerId === "string"
+                                ? json.playerId
+                                : null;
+
+                        yield* Effect.annotateCurrentSpan({
+                            messageType: messageType ?? "unknown",
+                            playerId: messagePlayerId ?? "",
+                        });
+
+                        const isSharedMessage =
+                            typeof messageType === "string" &&
+                            !messageType.includes(":");
+
+                        const sharedMessage = isSharedMessage
+                            ? yield* decodeClientMessage(json).pipe(
+                                  Effect.tap(() =>
+                                      Effect.logInfo(
+                                          "game-room.room-message.decode",
+                                      ).pipe(
+                                          Effect.annotateLogs({
+                                              component: "game-room",
+                                              operation:
+                                                  "game-room.room-message.decode",
+                                              result: "success",
+                                          }),
+                                      ),
+                                  ),
+                                  Effect.catchTag(
+                                      "RoomMessageDecodeError",
+                                      (error) =>
+                                          Effect.gen(function* () {
+                                              yield* Effect.logWarning(
+                                                  "game-room.room-message.decode",
+                                              ).pipe(
+                                                  Effect.annotateLogs({
+                                                      component: "game-room",
+                                                      operation:
+                                                          "game-room.room-message.decode",
+                                                      result: "ignored",
+                                                      errorTag: error._tag,
+                                                  }),
+                                              );
+                                              return null;
+                                          }),
+                                  ),
+                              )
+                            : null;
+
+                        const session = this.sessions.get(serverWs);
+                        if (!session) {
+                            return;
+                        }
+
+                        const isIdentityMessage =
+                            sharedMessage?.type === "identify" ||
+                            sharedMessage?.type === "join";
+
+                        if (isIdentityMessage && sharedMessage) {
+                            const requestedPlayerId = sharedMessage.playerId;
+                            const storedCapabilityHash =
+                                yield* loadPlayerCapabilityHash(
+                                    this.ctx,
+                                    requestedPlayerId,
+                                );
+                            const existingPlayer = this.state.players.some(
+                                (player) => player.id === requestedPlayerId,
+                            );
+                            const alreadyAuthenticated =
+                                session.authenticated &&
+                                session.playerId === requestedPlayerId;
+                            const providedCapability =
+                                sharedMessage.sessionToken ?? null;
+                            const hasValidCapability =
+                                alreadyAuthenticated ||
+                                (storedCapabilityHash !== null &&
+                                    providedCapability !== null &&
+                                    (yield* Effect.promise(() =>
+                                        verifyPlayerCapability(
+                                            providedCapability,
+                                            storedCapabilityHash,
+                                        ),
+                                    )));
+
+                            if (sharedMessage.type === "identify") {
+                                if (
+                                    !existingPlayer &&
+                                    storedCapabilityHash === null
+                                ) {
+                                    sendRoomStateToSocket(serverWs);
+                                    sendToSocket(
+                                        serverWs,
+                                        encodeServerMessage({
+                                            type: "room_ready",
+                                            data: { authenticated: false },
+                                        }),
+                                    );
+                                    return;
+                                }
+
+                                if (!hasValidCapability) {
+                                    sendToSocket(
+                                        serverWs,
+                                        encodeServerMessage({
+                                            type: "room_auth_error",
+                                            data: {
+                                                reason:
+                                                    storedCapabilityHash ===
+                                                    null
+                                                        ? "session_required"
+                                                        : "invalid_session",
+                                            },
+                                        }),
+                                    );
+                                    return;
+                                }
+                            } else if (!hasValidCapability) {
+                                if (
+                                    existingPlayer ||
+                                    storedCapabilityHash !== null
+                                ) {
+                                    sendToSocket(
+                                        serverWs,
+                                        encodeServerMessage({
+                                            type: "room_auth_error",
+                                            data: {
+                                                reason:
+                                                    storedCapabilityHash ===
+                                                    null
+                                                        ? "session_required"
+                                                        : "invalid_session",
+                                            },
+                                        }),
+                                    );
+                                    return;
+                                }
+
+                                const capability = createPlayerCapability();
+                                const capabilityHash = yield* Effect.promise(
+                                    () => hashPlayerCapability(capability),
+                                );
+                                turn.customSqlWrites.push(() => {
+                                    runObservedSync(
+                                        persistPlayerCapabilityHash(
+                                            this.ctx,
+                                            requestedPlayerId,
+                                            capabilityHash,
+                                        ),
+                                        "game-room.capability.persist",
+                                        this.roomLogContext({
+                                            component: "room-storage",
+                                            playerId: requestedPlayerId,
+                                        }),
+                                    );
+                                });
+                                this.bindSessionToPlayer(
+                                    serverWs,
+                                    session,
+                                    requestedPlayerId,
+                                );
+                                sendToSocket(
+                                    serverWs,
+                                    encodeServerMessage({
+                                        type: "room_session",
+                                        data: {
+                                            playerId: requestedPlayerId,
+                                            sessionToken: capability,
+                                        },
+                                    }),
+                                );
+                            }
+
+                            if (!session.authenticated) {
+                                this.bindSessionToPlayer(
+                                    serverWs,
+                                    session,
+                                    requestedPlayerId,
+                                );
+                            }
+                        } else {
+                            if (
+                                !session.authenticated ||
+                                session.playerId === null ||
+                                !messagePlayerId
+                            ) {
+                                yield* Effect.logWarning(
+                                    "game-room.identity.unbound",
+                                ).pipe(
+                                    Effect.annotateLogs({
+                                        component: "game-room",
+                                        operation: "game-room.identity.unbound",
+                                        messageType: messageType ?? "unknown",
+                                        playerId: messagePlayerId ?? "",
+                                    }),
+                                );
+                                return;
+                            }
+
+                            if (session.playerId !== messagePlayerId) {
+                                yield* Effect.logWarning(
+                                    "game-room.identity.mismatch",
+                                ).pipe(
+                                    Effect.annotateLogs({
+                                        component: "game-room",
+                                        operation:
+                                            "game-room.identity.mismatch",
+                                        messageType: messageType ?? "unknown",
+                                        boundPlayerId: session.playerId,
+                                        messagePlayerId,
+                                    }),
+                                );
+                                return;
+                            }
+                        }
+
+                        if (
+                            isIdentityMessage &&
+                            sharedMessage &&
+                            session.authenticated
+                        ) {
+                            const prevOfflineLen =
+                                this.state.recovery.offline.length;
+                            this.state.recovery.offline =
+                                this.state.recovery.offline.filter(
+                                    (entry) =>
+                                        entry.playerId !==
+                                        sharedMessage.playerId,
+                                );
+                            const clearedOffline =
+                                this.state.recovery.offline.length !==
+                                prevOfflineLen;
+                            if (clearedOffline) {
+                                turn.roomDirty = true;
+                                turn.alarmDirty = true;
+                                broadcastRoomState();
+                            }
+                            if (this.transferOfflineHost()) {
+                                turn.roomDirty = true;
+                                turn.snapshotDirty = true;
+                                broadcastRoomState();
+                            }
+                        }
+
+                        if (
+                            sharedMessage?.type === "set_disconnect_grace" ||
+                            sharedMessage?.type === "manage_disconnect"
+                        ) {
+                            if (this.state.hostId !== sharedMessage.playerId)
+                                return;
+                            if (sharedMessage.type === "set_disconnect_grace") {
+                                this.state.recovery.graceSeconds =
+                                    sharedMessage.data.seconds;
+                            } else {
+                                const target = sharedMessage.data.playerId;
+                                const action = sharedMessage.data.action;
+                                if (
+                                    action === "continue" &&
+                                    this.state.phase !== "hibernated"
+                                ) {
+                                    if (this.expireDisconnectedPlayer(target)) {
+                                        turn.snapshotDirty = true;
+                                    }
+                                } else if (action !== "continue") {
+                                    this.state.recovery.offline =
+                                        this.state.recovery.offline.map(
+                                            (entry) =>
+                                                entry.playerId === target &&
+                                                entry.status === "waiting"
+                                                    ? {
+                                                          ...entry,
+                                                          deadline:
+                                                              action === "wait"
+                                                                  ? null
+                                                                  : Math.max(
+                                                                        Date.now(),
+                                                                        entry.deadline ??
+                                                                            Date.now(),
+                                                                    ) + 30_000,
+                                                      }
+                                                    : entry,
+                                        );
+                                }
+                            }
+                            turn.roomDirty = true;
+                            turn.alarmDirty = true;
+                            broadcastRoomState();
+                            return;
+                        }
+
+                        if (sharedMessage?.type === "identify") {
+                            const participant = this.getGameParticipant(
+                                sharedMessage.playerId,
+                            );
+                            const didChange =
+                                this.state.phase !== "hibernated" &&
+                                participant?.status === "disconnected" &&
+                                this.setGameParticipantStatus(
+                                    sharedMessage.playerId,
+                                    "active",
+                                );
+
+                            if (didChange) {
+                                turn.roomDirty = true;
+                                broadcastRoomState();
+                            }
+
+                            if (!turn.broadcastRoomStateDirty) {
+                                sendRoomStateToSocket(serverWs);
+                            }
+
+                            if (this.state.phase === "hibernated") {
+                                sendToSocket(
+                                    serverWs,
+                                    encodeServerMessage({
+                                        type: "room_ready",
+                                        data: { authenticated: true },
+                                    }),
+                                );
+                                yield* Effect.logInfo(
+                                    "game-room.message.processed",
+                                ).pipe(
+                                    Effect.annotateLogs({
+                                        component: "game-room",
+                                        branch: "identify",
+                                        result: "hibernated",
+                                    }),
+                                );
+                                return;
+                            }
+
+                            const didMutateGame = this.rehydratePlayerGameState(
+                                sharedMessage.playerId,
+                                sharedMessage.playerName ||
+                                    getStoredPlayerName(sharedMessage.playerId),
+                                broadcast,
+                                sendTo,
+                                adapterCtx,
+                            );
+                            if (didMutateGame) {
+                                turn.snapshotDirty = true;
+                            }
+                            sendToSocket(
+                                serverWs,
+                                encodeServerMessage({
+                                    type: "room_ready",
+                                    data: { authenticated: true },
+                                }),
+                            );
+                            yield* Effect.logInfo(
+                                "game-room.message.processed",
                             ).pipe(
                                 Effect.annotateLogs({
                                     component: "game-room",
-                                    result: "ignored",
-                                    errorTag: error._tag,
-                                }),
-                            );
-                            return null;
-                        }),
-                    ),
-                );
-
-                if (!json) {
-                    return;
-                }
-
-                const messageType =
-                    typeof json.type === "string" ? json.type : undefined;
-                const messagePlayerId =
-                    typeof json.playerId === "string" ? json.playerId : null;
-
-                yield* Effect.annotateCurrentSpan({
-                    messageType: messageType ?? "unknown",
-                    playerId: messagePlayerId ?? "",
-                });
-
-                const isSharedMessage =
-                    typeof messageType === "string" &&
-                    !messageType.includes(":");
-
-                const sharedMessage = isSharedMessage
-                    ? yield* decodeClientMessage(json).pipe(
-                          Effect.tap(() =>
-                              Effect.logInfo(
-                                  "game-room.room-message.decode",
-                              ).pipe(
-                                  Effect.annotateLogs({
-                                      component: "game-room",
-                                      operation:
-                                          "game-room.room-message.decode",
-                                      result: "success",
-                                  }),
-                              ),
-                          ),
-                          Effect.catchTag("RoomMessageDecodeError", (error) =>
-                              Effect.gen(function* () {
-                                  yield* Effect.logWarning(
-                                      "game-room.room-message.decode",
-                                  ).pipe(
-                                      Effect.annotateLogs({
-                                          component: "game-room",
-                                          operation:
-                                              "game-room.room-message.decode",
-                                          result: "ignored",
-                                          errorTag: error._tag,
-                                      }),
-                                  );
-                                  return null;
-                              }),
-                          ),
-                      )
-                    : null;
-
-                const session = this.sessions.get(serverWs);
-                if (!session) {
-                    return;
-                }
-
-                const isIdentityMessage =
-                    sharedMessage?.type === "identify" ||
-                    sharedMessage?.type === "join";
-
-                if (isIdentityMessage && sharedMessage) {
-                    const requestedPlayerId = sharedMessage.playerId;
-                    const storedCapabilityHash =
-                        yield* loadPlayerCapabilityHash(
-                            this.ctx,
-                            requestedPlayerId,
-                        );
-                    const existingPlayer = this.state.players.some(
-                        (player) => player.id === requestedPlayerId,
-                    );
-                    const alreadyAuthenticated =
-                        session.authenticated &&
-                        session.playerId === requestedPlayerId;
-                    const providedCapability =
-                        sharedMessage.sessionToken ?? null;
-                    const hasValidCapability =
-                        alreadyAuthenticated ||
-                        (storedCapabilityHash !== null &&
-                            providedCapability !== null &&
-                            (yield* Effect.promise(() =>
-                                verifyPlayerCapability(
-                                    providedCapability,
-                                    storedCapabilityHash,
-                                ),
-                            )));
-
-                    if (sharedMessage.type === "identify") {
-                        if (!existingPlayer && storedCapabilityHash === null) {
-                            sendRoomStateToSocket(serverWs);
-                            serverWs.send(
-                                encodeServerMessage({
-                                    type: "room_ready",
-                                    data: { authenticated: false },
+                                    branch: "identify",
+                                    result: "ok",
                                 }),
                             );
                             return;
                         }
 
-                        if (!hasValidCapability) {
-                            serverWs.send(
-                                encodeServerMessage({
-                                    type: "room_auth_error",
-                                    data: {
-                                        reason:
-                                            storedCapabilityHash === null
-                                                ? "session_required"
-                                                : "invalid_session",
-                                    },
-                                }),
-                            );
-                            return;
-                        }
-                    } else if (!hasValidCapability) {
-                        if (existingPlayer || storedCapabilityHash !== null) {
-                            serverWs.send(
-                                encodeServerMessage({
-                                    type: "room_auth_error",
-                                    data: {
-                                        reason:
-                                            storedCapabilityHash === null
-                                                ? "session_required"
-                                                : "invalid_session",
-                                    },
-                                }),
-                            );
-                            return;
-                        }
+                        if (this.state.phase === "hibernated") {
+                            if (sharedMessage?.type === "resume_room") {
+                                if (
+                                    !canManageHibernatedRoom(
+                                        sharedMessage.playerId,
+                                    )
+                                ) {
+                                    sendRoomStateToSocket(serverWs);
+                                    return;
+                                }
 
-                        const capability = createPlayerCapability();
-                        const capabilityHash = yield* Effect.promise(() =>
-                            hashPlayerCapability(capability),
-                        );
-                        yield* persistPlayerCapabilityHash(
-                            this.ctx,
-                            requestedPlayerId,
-                            capabilityHash,
-                        );
-                        this.bindSessionToPlayer(
-                            serverWs,
-                            session,
-                            requestedPlayerId,
-                        );
-                        serverWs.send(
-                            encodeServerMessage({
-                                type: "room_session",
-                                data: {
-                                    playerId: requestedPlayerId,
-                                    sessionToken: capability,
-                                },
-                            }),
-                        );
-                    }
-
-                    if (!session.authenticated) {
-                        this.bindSessionToPlayer(
-                            serverWs,
-                            session,
-                            requestedPlayerId,
-                        );
-                    }
-                } else {
-                    if (
-                        !session.authenticated ||
-                        session.playerId === null ||
-                        !messagePlayerId
-                    ) {
-                        yield* Effect.logWarning(
-                            "game-room.identity.unbound",
-                        ).pipe(
-                            Effect.annotateLogs({
-                                component: "game-room",
-                                operation: "game-room.identity.unbound",
-                                messageType: messageType ?? "unknown",
-                                playerId: messagePlayerId ?? "",
-                            }),
-                        );
-                        return;
-                    }
-
-                    if (session.playerId !== messagePlayerId) {
-                        yield* Effect.logWarning(
-                            "game-room.identity.mismatch",
-                        ).pipe(
-                            Effect.annotateLogs({
-                                component: "game-room",
-                                operation: "game-room.identity.mismatch",
-                                messageType: messageType ?? "unknown",
-                                boundPlayerId: session.playerId,
-                                messagePlayerId,
-                            }),
-                        );
-                        return;
-                    }
-                }
-
-                if (
-                    isIdentityMessage &&
-                    sharedMessage &&
-                    session.authenticated
-                ) {
-                    this.state.recovery.offline =
-                        this.state.recovery.offline.filter(
-                            (entry) =>
-                                entry.playerId !== sharedMessage.playerId,
-                        );
-                    this.transferOfflineHost();
-                    this.persistAllState();
-                    broadcastRoomState();
-                    yield* Effect.promise(() => this.scheduleAlarm());
-                }
-
-                if (
-                    sharedMessage?.type === "set_disconnect_grace" ||
-                    sharedMessage?.type === "manage_disconnect"
-                ) {
-                    if (this.state.hostId !== sharedMessage.playerId) return;
-                    if (sharedMessage.type === "set_disconnect_grace") {
-                        this.state.recovery.graceSeconds =
-                            sharedMessage.data.seconds;
-                    } else {
-                        const target = sharedMessage.data.playerId;
-                        const action = sharedMessage.data.action;
-                        if (
-                            action === "continue" &&
-                            this.state.phase !== "hibernated"
-                        ) {
-                            this.expireDisconnectedPlayer(target);
-                        } else if (action !== "continue") {
-                            this.state.recovery.offline =
-                                this.state.recovery.offline.map((entry) =>
-                                    entry.playerId === target &&
-                                    entry.status === "waiting"
-                                        ? {
-                                              ...entry,
-                                              deadline:
-                                                  action === "wait"
-                                                      ? null
-                                                      : Math.max(
-                                                            Date.now(),
-                                                            entry.deadline ??
-                                                                Date.now(),
-                                                        ) + 30_000,
-                                          }
-                                        : entry,
+                                this.state.recovery.cleanupAt = null;
+                                this.state.phase = "playing";
+                                this.state.recovery.offline =
+                                    this.state.recovery.offline.map(
+                                        (entry) => ({
+                                            ...entry,
+                                            deadline:
+                                                entry.status === "waiting" &&
+                                                entry.deadline !== null
+                                                    ? Date.now() +
+                                                      (this.state.recovery
+                                                          .graceSeconds ?? 60) *
+                                                          1000
+                                                    : entry.deadline,
+                                        }),
+                                    );
+                                activateConnectedParticipants();
+                                turn.roomDirty = true;
+                                turn.snapshotDirty = true;
+                                turn.alarmDirty = true;
+                                broadcastRoomState();
+                                rehydrateConnectedParticipants();
+                                getAdapter();
+                                yield* Effect.logInfo(
+                                    "game-room.message.processed",
+                                ).pipe(
+                                    Effect.annotateLogs({
+                                        component: "game-room",
+                                        branch: "resume_room",
+                                        result: "ok",
+                                    }),
                                 );
-                        }
-                    }
-                    this.persistAllState();
-                    broadcastRoomState();
-                    yield* Effect.promise(() => this.scheduleAlarm());
-                    return;
-                }
+                                return;
+                            }
 
-                if (sharedMessage?.type === "identify") {
-                    const participant = this.getGameParticipant(
-                        sharedMessage.playerId,
-                    );
-                    const didChange =
-                        this.state.phase !== "hibernated" &&
-                        participant?.status === "disconnected" &&
-                        this.setGameParticipantStatus(
-                            sharedMessage.playerId,
-                            "active",
-                        );
+                            if (sharedMessage?.type === "restart_room") {
+                                if (
+                                    !canManageHibernatedRoom(
+                                        sharedMessage.playerId,
+                                    )
+                                ) {
+                                    sendRoomStateToSocket(serverWs);
+                                    return;
+                                }
 
-                    if (didChange) {
-                        this.persistRoomState();
-                        broadcastRoomState();
-                    }
+                                this.resetRoom();
+                                turn.roomDirty = true;
+                                turn.snapshotDirty = true;
+                                turn.alarmDirty = true;
+                                broadcastRoomState();
+                                yield* Effect.logInfo(
+                                    "game-room.message.processed",
+                                ).pipe(
+                                    Effect.annotateLogs({
+                                        component: "game-room",
+                                        branch: "restart_room",
+                                        result: "ok",
+                                    }),
+                                );
+                                return;
+                            }
 
-                    sendRoomStateToSocket(serverWs);
-
-                    if (this.state.phase === "hibernated") {
-                        serverWs.send(
-                            encodeServerMessage({
-                                type: "room_ready",
-                                data: { authenticated: true },
-                            }),
-                        );
-                        yield* Effect.logInfo(
-                            "game-room.message.processed",
-                        ).pipe(
-                            Effect.annotateLogs({
-                                component: "game-room",
-                                branch: "identify",
-                                result: "hibernated",
-                            }),
-                        );
-                        return;
-                    }
-
-                    this.rehydratePlayerGameState(
-                        sharedMessage.playerId,
-                        sharedMessage.playerName ||
-                            getStoredPlayerName(sharedMessage.playerId),
-                        broadcast,
-                        sendTo,
-                        adapterCtx,
-                    );
-                    this.persistGameSnapshot();
-                    serverWs.send(
-                        encodeServerMessage({
-                            type: "room_ready",
-                            data: { authenticated: true },
-                        }),
-                    );
-                    yield* Effect.logInfo("game-room.message.processed").pipe(
-                        Effect.annotateLogs({
-                            component: "game-room",
-                            branch: "identify",
-                            result: "ok",
-                        }),
-                    );
-                    return;
-                }
-
-                if (this.state.phase === "hibernated") {
-                    if (sharedMessage?.type === "resume_room") {
-                        if (!canManageHibernatedRoom(sharedMessage.playerId)) {
                             sendRoomStateToSocket(serverWs);
                             return;
                         }
 
-                        yield* Effect.promise(() =>
-                            this.clearHibernationCleanup(),
-                        );
-                        this.state.phase = "playing";
-                        this.state.recovery.offline =
-                            this.state.recovery.offline.map((entry) => ({
-                                ...entry,
-                                deadline:
-                                    entry.status === "waiting" &&
-                                    entry.deadline !== null
-                                        ? Date.now() +
-                                          (this.state.recovery.graceSeconds ??
-                                              60) *
-                                              1000
-                                        : entry.deadline,
-                            }));
-                        yield* Effect.promise(() => this.scheduleAlarm());
-                        activateConnectedParticipants();
-                        this.persistRoomState();
-                        broadcastRoomState();
-                        rehydrateConnectedParticipants();
-                        getAdapter();
-                        this.persistGameSnapshot();
-                        yield* Effect.logInfo(
-                            "game-room.message.processed",
-                        ).pipe(
-                            Effect.annotateLogs({
-                                component: "game-room",
-                                branch: "resume_room",
-                                result: "ok",
-                            }),
-                        );
-                        return;
-                    }
+                        // Game-specific message routing via adapter
+                        const adapter = getAdapter();
+                        if (
+                            adapter &&
+                            typeof messageType === "string" &&
+                            messageType.startsWith(adapter.messagePrefix)
+                        ) {
+                            const participant = session.playerId
+                                ? this.getGameParticipant(session.playerId)
+                                : null;
+                            if (
+                                participant?.status === "left_game" ||
+                                participant?.status === "sitting_out"
+                            )
+                                return;
+                            const parsed = yield* adapter.decodeMessage(json);
+                            if (!parsed) return;
 
-                    if (sharedMessage?.type === "restart_room") {
-                        if (!canManageHibernatedRoom(sharedMessage.playerId)) {
-                            sendRoomStateToSocket(serverWs);
+                            adapter.processMessage(parsed, broadcast, sendTo);
+                            turn.snapshotDirty = true;
+                            turn.displayDirty = true;
+                            yield* Effect.logInfo(
+                                "game-room.message.processed",
+                            ).pipe(
+                                Effect.annotateLogs({
+                                    component: "game-room",
+                                    branch:
+                                        this.state.activeGameType ?? "unknown",
+                                    result: "ok",
+                                }),
+                            );
                             return;
                         }
 
-                        yield* Effect.promise(() => this.restartRoom());
-                        broadcastRoomState();
-                        yield* Effect.logInfo(
-                            "game-room.message.processed",
-                        ).pipe(
-                            Effect.annotateLogs({
-                                component: "game-room",
-                                branch: "restart_room",
-                                result: "ok",
-                            }),
+                        if (!sharedMessage) {
+                            return;
+                        }
+
+                        const activeModule = getServerGameModule(
+                            this.state.activeGameType,
                         );
-                        return;
-                    }
+                        const wasSeatedPlayer =
+                            activeModule?.capabilities?.hasPlayer?.(
+                                this.gameStateHolder.current,
+                                sharedMessage.playerId,
+                            ) ?? false;
 
-                    sendRoomStateToSocket(serverWs);
-                    return;
-                }
+                        const processResult = yield* Effect.promise(() =>
+                            server(this.state).processClientMessage(
+                                sharedMessage,
+                                broadcast,
+                                {
+                                    skipBroadcast: true,
+                                    isPlayerConnected: (id) =>
+                                        this.playerSockets.has(id),
+                                    createGameSession: () => ({
+                                        gameSessionId: crypto.randomUUID(),
+                                        participants: this.state.players
+                                            .filter((player) =>
+                                                this.playerSockets.has(
+                                                    player.id,
+                                                ),
+                                            )
+                                            .map((player) => ({
+                                                playerId: player.id,
+                                                status: "active",
+                                            })),
+                                    }),
+                                },
+                            ),
+                        );
 
-                // Game-specific message routing via adapter
-                const adapter = getAdapter();
-                if (
-                    adapter &&
-                    typeof messageType === "string" &&
-                    messageType.startsWith(adapter.messagePrefix)
-                ) {
-                    const participant = session.playerId
-                        ? this.getGameParticipant(session.playerId)
-                        : null;
-                    if (
-                        participant?.status === "left_game" ||
-                        participant?.status === "sitting_out"
-                    )
-                        return;
-                    const parsed = yield* adapter.decodeMessage(json);
-                    if (!parsed) return;
+                        if (
+                            sharedMessage.type === "join" ||
+                            sharedMessage.type === "leave"
+                        ) {
+                            if (this.transferOfflineHost()) {
+                                turn.snapshotDirty = true;
+                            }
+                            turn.roomDirty = true;
+                            broadcastRoomState();
+                        }
+                        if (
+                            sharedMessage.type === "join" &&
+                            this.state.phase === "playing"
+                        ) {
+                            const participant = this.getGameParticipant(
+                                sharedMessage.playerId,
+                            );
+                            if (participant?.status === "disconnected") {
+                                this.setGameParticipantStatus(
+                                    sharedMessage.playerId,
+                                    "active",
+                                );
+                            }
 
-                    adapter.processMessage(parsed, broadcast, sendTo);
-                    this.persistGameSnapshot();
-                    yield* Effect.logInfo("game-room.message.processed").pipe(
-                        Effect.annotateLogs({
-                            component: "game-room",
-                            branch: this.state.activeGameType ?? "unknown",
-                            result: "ok",
-                        }),
-                    );
-                    return;
-                }
+                            const joinAdapter = getAdapter();
+                            const isReconnect =
+                                !!participant || wasSeatedPlayer;
 
-                if (!sharedMessage) {
-                    return;
-                }
+                            if (
+                                participant?.status === "left_game" ||
+                                participant?.status === "sitting_out"
+                            ) {
+                                return;
+                            }
+                            if (joinAdapter?.onPlayerJoin) {
+                                joinAdapter.onPlayerJoin(
+                                    sharedMessage.playerId,
+                                    sharedMessage.playerName,
+                                    isReconnect,
+                                    broadcast,
+                                    sendTo,
+                                );
+                                turn.snapshotDirty = true;
+                            } else if (participant) {
+                                this.rehydratePlayerGameState(
+                                    sharedMessage.playerId,
+                                    sharedMessage.playerName,
+                                    broadcast,
+                                    sendTo,
+                                    adapterCtx,
+                                );
+                            }
+                        }
 
-                const wasPoker = isPokerGameType(this.state.activeGameType);
-                const currentPokerState = wasPoker
-                    ? (this.gameStateHolder.current as
-                          | import("~/game/poker").PokerState
-                          | null)
-                    : null;
-                const wasSeatedPokerPlayer =
-                    wasPoker &&
-                    !!currentPokerState?.players?.some(
-                        (player: { id: string }) =>
-                            player.id === sharedMessage.playerId,
-                    );
+                        if (processResult.kind === "start") {
+                            if (this.state.recovery.cleanupAt !== null) {
+                                this.state.recovery.cleanupAt = null;
+                                turn.alarmDirty = true;
+                            }
+                            this.clearDurableGameTimer();
+                            this.gameStateHolder.current = null;
+                            turn.roomDirty = true;
+                            turn.snapshotDirty = true;
+                            broadcastRoomState();
 
-                if (sharedMessage.type === "answer") {
-                    const participant = this.getGameParticipant(
-                        sharedMessage.playerId,
-                    );
-                    if (
-                        participant?.status === "left_game" ||
-                        participant?.status === "sitting_out"
-                    )
-                        return;
-                }
-                const processResult = yield* Effect.promise(() =>
-                    server(this.state).processClientMessage(
-                        sharedMessage,
-                        broadcast,
-                        {
-                            createGameSession: () => ({
-                                gameSessionId: crypto.randomUUID(),
-                                participants: this.state.players
+                            const gameAdapter = this.activeAdapter(adapterCtx);
+
+                            if (gameAdapter) {
+                                const players = this.state.players
                                     .filter((player) =>
                                         this.playerSockets.has(player.id),
                                     )
                                     .map((player) => ({
-                                        playerId: player.id,
-                                        status: "active",
-                                    })),
+                                        id: player.id,
+                                        name: player.name,
+                                    }));
+                                gameAdapter.initGame(
+                                    players,
+                                    this.state.hostId,
+                                    broadcast,
+                                    sendTo,
+                                );
+                            }
+
+                            yield* Effect.logInfo(
+                                "game-room.message.processed",
+                            ).pipe(
+                                Effect.annotateLogs({
+                                    component: "game-room",
+                                    branch: "shared",
+                                    result: "start",
+                                }),
+                            );
+                            return;
+                        }
+
+                        if (processResult.kind === "end") {
+                            if (processResult.gameType) {
+                                const endAdapter = getAdapter();
+                                if (endAdapter) {
+                                    endAdapter.endGame(broadcast, sendTo);
+                                }
+                            }
+                            this.clearCachedAdapter();
+                            turn.roomDirty = true;
+                            turn.snapshotDirty = true;
+                            yield* Effect.logInfo(
+                                "game-room.message.processed",
+                            ).pipe(
+                                Effect.annotateLogs({
+                                    component: "game-room",
+                                    branch: "shared",
+                                    result: "end",
+                                }),
+                            );
+                            return;
+                        }
+
+                        if (processResult.kind === "leave_game") {
+                            const leaveAdapter = getAdapter();
+                            if (leaveAdapter) {
+                                leaveAdapter.removePlayer(
+                                    processResult.playerId,
+                                    broadcast,
+                                    sendTo,
+                                );
+                            }
+                            turn.roomDirty = true;
+                            turn.snapshotDirty = true;
+                            broadcastRoomState();
+                            yield* Effect.logInfo(
+                                "game-room.message.processed",
+                            ).pipe(
+                                Effect.annotateLogs({
+                                    component: "game-room",
+                                    branch: "shared",
+                                    result: "leave_game",
+                                }),
+                            );
+                            return;
+                        }
+
+                        if (processResult.kind === "return_to_lobby") {
+                            if (this.state.recovery.cleanupAt !== null) {
+                                this.state.recovery.cleanupAt = null;
+                                turn.alarmDirty = true;
+                            }
+                            this.clearCachedAdapter();
+                            this.gameStateHolder.current = null;
+                            turn.roomDirty = true;
+                            turn.snapshotDirty = true;
+                            broadcastRoomState();
+                            yield* Effect.logInfo(
+                                "game-room.message.processed",
+                            ).pipe(
+                                Effect.annotateLogs({
+                                    component: "game-room",
+                                    branch: "shared",
+                                    result: "return_to_lobby",
+                                }),
+                            );
+                            return;
+                        }
+
+                        if (sharedMessage.type === "select_game") {
+                            if (
+                                this.state.phase === "lobby" &&
+                                this.state.hostId === sharedMessage.playerId
+                            ) {
+                                turn.roomDirty = true;
+                                broadcastRoomState();
+                            }
+                        }
+
+                        if (sharedMessage.type === "leave") {
+                            const participant = this.getGameParticipant(
+                                sharedMessage.playerId,
+                            );
+                            if (
+                                participant &&
+                                participant.status !== "left_game" &&
+                                participant.status !== "sitting_out"
+                            ) {
+                                participant.status = "left_game";
+                                getAdapter()?.removePlayer(
+                                    sharedMessage.playerId,
+                                    broadcast,
+                                    sendTo,
+                                );
+                                turn.snapshotDirty = true;
+                            }
+                            const prevOfflineLen =
+                                this.state.recovery.offline.length;
+                            this.state.recovery.offline =
+                                this.state.recovery.offline.filter(
+                                    (entry) =>
+                                        entry.playerId !==
+                                        sharedMessage.playerId,
+                                );
+                            if (
+                                this.state.recovery.offline.length !==
+                                prevOfflineLen
+                            ) {
+                                turn.alarmDirty = true;
+                            }
+                            const leavingPlayerId = sharedMessage.playerId;
+                            turn.customSqlWrites.push(() => {
+                                runObservedSync(
+                                    deletePlayerCapability(
+                                        this.ctx,
+                                        leavingPlayerId,
+                                    ),
+                                    "game-room.capability.delete",
+                                    this.roomLogContext({
+                                        component: "room-storage",
+                                        playerId: leavingPlayerId,
+                                    }),
+                                );
+                            });
+                            this.revokePlayerSessions(sharedMessage.playerId);
+                        }
+
+                        yield* Effect.logInfo(
+                            "game-room.message.processed",
+                        ).pipe(
+                            Effect.annotateLogs({
+                                component: "game-room",
+                                branch: "shared",
+                                result: "ok",
                             }),
-                        },
-                    ),
+                        );
+                    }.call(this),
                 );
 
-                if (
-                    sharedMessage.type === "join" ||
-                    sharedMessage.type === "leave"
-                ) {
-                    this.transferOfflineHost();
-                    broadcastRoomState();
-                }
-                if (
-                    sharedMessage.type === "join" &&
-                    this.state.phase === "playing"
-                ) {
-                    const participant = this.getGameParticipant(
-                        sharedMessage.playerId,
-                    );
-                    if (participant?.status === "disconnected") {
-                        this.setGameParticipantStatus(
-                            sharedMessage.playerId,
-                            "active",
-                        );
-                        broadcastRoomState();
-                    }
-
-                    const joinAdapter = getAdapter();
-                    const isReconnect = !!participant || wasSeatedPokerPlayer;
-
-                    if (
-                        participant?.status === "left_game" ||
-                        participant?.status === "sitting_out"
-                    ) {
-                        this.persistAllState();
-                        return;
-                    }
-                    if (joinAdapter?.onPlayerJoin) {
-                        joinAdapter.onPlayerJoin(
-                            sharedMessage.playerId,
-                            sharedMessage.playerName,
-                            isReconnect,
-                            broadcast,
-                            sendTo,
-                        );
-                    } else if (participant) {
-                        this.rehydratePlayerGameState(
-                            sharedMessage.playerId,
-                            sharedMessage.playerName,
-                            broadcast,
-                            sendTo,
-                            adapterCtx,
-                        );
-                    }
-                }
-
-                if (processResult.kind === "start") {
-                    yield* Effect.promise(() => this.clearHibernationCleanup());
-                    this.clearGameTimer?.();
-                    this.clearGameTimer = null;
-                    this.gameStateHolder.current = null;
-
-                    const gameAdapter = this.activeAdapter(adapterCtx);
-
-                    if (gameAdapter) {
-                        const players = this.state.players
-                            .filter((player) =>
-                                this.playerSockets.has(player.id),
-                            )
-                            .map((player) => ({
-                                id: player.id,
-                                name: player.name,
-                            }));
-                        gameAdapter.initGame(
-                            players,
-                            this.state.hostId,
-                            broadcast,
-                            sendTo,
-                        );
-                    }
-
-                    yield* Effect.logInfo("game-room.message.processed").pipe(
-                        Effect.annotateLogs({
-                            component: "game-room",
-                            branch: "shared",
-                            result: "start",
-                        }),
-                    );
-
-                    this.persistAllState();
-                    return;
-                }
-
-                if (processResult.kind === "end") {
-                    if (processResult.gameType) {
-                        const endAdapter = getAdapter();
-                        if (endAdapter) {
-                            endAdapter.endGame(broadcast, sendTo);
-                        }
-                    }
-                    this.clearCachedAdapter();
-
-                    this.persistAllState();
-                    yield* Effect.logInfo("game-room.message.processed").pipe(
-                        Effect.annotateLogs({
-                            component: "game-room",
-                            branch: "shared",
-                            result: "end",
-                        }),
-                    );
-                    return;
-                }
-
-                if (processResult.kind === "leave_game") {
-                    const leaveAdapter = getAdapter();
-                    if (leaveAdapter) {
-                        leaveAdapter.removePlayer(
-                            processResult.playerId,
-                            broadcast,
-                            sendTo,
-                        );
-                    }
-                    this.persistAllState();
-                    yield* Effect.logInfo("game-room.message.processed").pipe(
-                        Effect.annotateLogs({
-                            component: "game-room",
-                            branch: "shared",
-                            result: "leave_game",
-                        }),
-                    );
-                    return;
-                }
-
-                if (processResult.kind === "return_to_lobby") {
-                    yield* Effect.promise(() => this.clearHibernationCleanup());
-                    this.clearCachedAdapter();
-                    this.gameStateHolder.current = null;
-                    this.persistAllState();
-                    yield* Effect.logInfo("game-room.message.processed").pipe(
-                        Effect.annotateLogs({
-                            component: "game-room",
-                            branch: "shared",
-                            result: "return_to_lobby",
-                        }),
-                    );
-                    return;
-                }
-
-                if (sharedMessage.type === "leave") {
-                    const participant = this.getGameParticipant(
-                        sharedMessage.playerId,
-                    );
-                    if (
-                        participant &&
-                        participant.status !== "left_game" &&
-                        participant.status !== "sitting_out"
-                    ) {
-                        participant.status = "left_game";
-                        getAdapter()?.removePlayer(
-                            sharedMessage.playerId,
-                            broadcast,
-                            sendTo,
-                        );
-                    }
-                    this.state.recovery.offline =
-                        this.state.recovery.offline.filter(
-                            (entry) =>
-                                entry.playerId !== sharedMessage.playerId,
-                        );
-                    yield* deletePlayerCapability(
-                        this.ctx,
-                        sharedMessage.playerId,
-                    );
-                    this.revokePlayerSessions(sharedMessage.playerId);
-                }
-
-                this.persistRoomState();
-                if (
-                    sharedMessage.type === "join" ||
-                    sharedMessage.type === "leave"
-                ) {
-                    this.persistGameSnapshot();
-                }
-                yield* Effect.promise(() => this.scheduleAlarm());
-                yield* Effect.logInfo("game-room.message.processed").pipe(
-                    Effect.annotateLogs({
+                const exit = await runObservedPromiseExit(
+                    program as Effect.Effect<void, unknown, never>,
+                    "game-room.socket.message",
+                    this.roomLogContext({
                         component: "game-room",
-                        branch: "shared",
-                        result: "ok",
                     }),
                 );
-            }.call(this),
-        );
-
-        await runObservedPromiseExit(
-            program as Effect.Effect<void, unknown, never>,
-            "game-room.socket.message",
-            this.roomLogContext({
-                component: "game-room",
-            }),
-        );
+                if (exit._tag === "Failure") {
+                    throw new Error("Turn execution failed");
+                }
+            });
+        } catch {
+            // Rollback already performed by runTurn; error already logged
+        }
     }
 
     async webSocketClose(serverWs: WebSocket, code: number, reason: string) {
-        await this.ready;
-        const work = this.messageQueue.then(() =>
-            this.handleSocketDisconnect(serverWs),
-        );
-        this.messageQueue = work.catch(() => undefined);
-        await work;
-        serverWs.close(code, reason);
+        await this.enqueue(() => this.handleSocketDisconnect(serverWs));
+        try {
+            const safeCode =
+                code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
+            serverWs.close(safeCode, reason);
+        } catch {
+            // Ignore already-closed or invalid close state errors
+        }
     }
 
     async webSocketError(serverWs: WebSocket) {
-        await this.ready;
-        const work = this.messageQueue.then(() =>
-            this.handleSocketDisconnect(serverWs),
-        );
-        this.messageQueue = work.catch(() => undefined);
-        await work;
+        await this.enqueue(() => this.handleSocketDisconnect(serverWs));
     }
 
     async handleSocketDisconnect(serverWs: WebSocket) {
-        if (this.displaySockets.delete(serverWs)) return;
-        const { broadcastRoomState } = this.createSocketOperations();
-        const session = this.removeSession(serverWs);
-        const closedPlayerId = session?.playerId ?? null;
+        await this.runTurn((turn) => {
+            if (this.displaySockets.delete(serverWs)) return;
+            const { broadcastRoomState } = this.createSocketOperations();
+            const session = this.removeSession(serverWs);
+            if (session?.lastSeen !== undefined) {
+                turn.alarmDirty = true;
+            }
+            const closedPlayerId = session?.playerId ?? null;
 
-        if (!closedPlayerId || this.playerSockets.has(closedPlayerId)) return;
-        this.markPlayerOffline(closedPlayerId);
-        if (
-            !this.hasConnectedParticipants() &&
-            this.state.phase === "playing"
-        ) {
-            await this.hibernateRoom();
-        }
-        this.persistAllState();
-        broadcastRoomState();
-        await this.scheduleAlarm();
+            if (!closedPlayerId || this.playerSockets.has(closedPlayerId))
+                return;
+            this.markPlayerOffline(closedPlayerId);
+            if (
+                !this.hasConnectedParticipants() &&
+                this.state.phase === "playing"
+            ) {
+                this.clearCachedAdapter();
+                this.state.phase = "hibernated";
+                this.state.recovery.cleanupAt =
+                    Date.now() + HIBERNATION_TIMEOUT_MS;
+                turn.snapshotDirty = true;
+            }
+            turn.roomDirty = true;
+            turn.alarmDirty = true;
+            broadcastRoomState();
+        });
     }
 
-    private markPlayerOffline(playerId: string) {
+    private markPlayerOffline(playerId: string): boolean {
         const player = this.state.players.find(
             (entry) => entry.id === playerId,
         );
-        if (!player) return;
+        if (!player) return false;
+        let mutated = false;
         const participant = this.getGameParticipant(playerId);
-        if (participant?.status === "active")
+        if (participant?.status === "active") {
             participant.status = "disconnected";
+            mutated = true;
+        }
         if (
             !this.state.recovery.offline.some(
                 (entry) => entry.playerId === playerId,
@@ -1770,7 +2023,9 @@ export class GameRoom extends DurableObject {
                         : now + this.state.recovery.graceSeconds * 1000,
                 status: "waiting",
             });
+            mutated = true;
         }
+        return mutated;
     }
 
     private rehydratePlayerGameState(
@@ -1779,7 +2034,7 @@ export class GameRoom extends DurableObject {
         broadcast: (msg: string) => void,
         sendTo: (playerId: string, msg: string) => void,
         adapterCtx?: GameAdapterContext,
-    ) {
+    ): boolean {
         const participant = this.getGameParticipant(playerId);
         const isRoomPlayer = this.state.players.some(
             (player) => player.id === playerId,
@@ -1789,11 +2044,11 @@ export class GameRoom extends DurableObject {
             participant?.status === "left_game" ||
             participant?.status === "sitting_out"
         ) {
-            return;
+            return false;
         }
 
         const adapter = this.activeAdapter(adapterCtx);
-        if (!adapter) return;
+        if (!adapter) return false;
 
         if (adapter.onPlayerJoin) {
             const isReconnect = !!participant;
@@ -1804,11 +2059,12 @@ export class GameRoom extends DurableObject {
                 broadcast,
                 sendTo,
             );
-            return;
+            return true;
         }
 
         if (participant || isRoomPlayer) {
             adapter.sendStateToPlayer(playerId, sendTo);
         }
+        return false;
     }
 }

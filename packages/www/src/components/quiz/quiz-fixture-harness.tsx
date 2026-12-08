@@ -8,8 +8,7 @@ import type {
     QuizPlayerView,
 } from "~/game/quiz/connection";
 import { createFakeGameConnection } from "~/test/fake-game-connection";
-import type { Player } from "~/game";
-import { parsePlayerId } from "~/game";
+import type { QuizPlayer } from "~/game/quiz/schemas";
 
 interface QuizFixtureHarnessProps {
     fixtureId: QuizFixtureId;
@@ -39,32 +38,35 @@ export function QuizFixtureHarness(props: QuizFixtureHarnessProps) {
         hostActions: [],
     };
 
+    const mockPlayers: QuizPlayer[] = [
+        { id: "p1", name: "Alice" },
+        { id: "p2", name: "Bob" },
+        { id: "p3", name: "Cara" },
+    ];
+
     const connection = createFakeGameConnection<
         QuizPlayerView,
         QuizClientOutgoing,
         QuizSideEvent
     >({
-        initialView: null,
+        initialView: {
+            players: mockPlayers,
+            answers: {},
+            myAnswer: null,
+        },
         onSend: (message) => {
             fixtureState.sentMessages.push(message);
             window.__QUIZ_FIXTURE__ = fixtureState;
 
-            if (message.type === "answer" && fixture.id === "answered") {
-                const mockPlayers: Player[] = [
-                    { id: parsePlayerId("p1"), name: "Alice" },
-                    { id: parsePlayerId("p2"), name: "Bob" },
-                    { id: parsePlayerId("p3"), name: "Cara" },
-                ];
-                connection.emit({
-                    type: "player_answered",
-                    data: {
-                        players: mockPlayers,
-                        answers: {
-                            p1: "a",
-                            p2: "b",
-                            p3: "a",
-                        },
+            if (message.type === "quiz:answer" && fixture.id === "answered") {
+                connection.setView({
+                    players: mockPlayers,
+                    answers: {
+                        p1: "a",
+                        p2: "b",
+                        p3: "a",
                     },
+                    myAnswer: message.data.answer,
                 });
             }
         },

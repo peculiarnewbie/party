@@ -22,7 +22,7 @@ test.describe("quiz-seeded", () => {
         );
         expect(sent).toEqual([
             {
-                type: "answer",
+                type: "quiz:answer",
                 data: { answer: "b" },
             },
         ]);

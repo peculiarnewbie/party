@@ -1,8 +1,8 @@
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
-import type { D1Migration } from "@cloudflare/vitest-pool-workers";
+import type { D1Migration } from "@cloudflare/vitest-plugin";
 import { Effect, Layer } from "effect";
-import { FetchHttpClient } from "effect/unstable/http";
-import { RpcClient, RpcSerialization } from "effect/unstable/rpc";
+import { FetchHttpClient } from "effect/http";
+import { RpcClient, RpcSerialization } from "effect/rpc";
 import { beforeAll, describe, expect, it } from "vitest";
 import { QuizApi } from "./contract";
 import { createSessionCookie, getSessionCookieName } from "~/worker/session";

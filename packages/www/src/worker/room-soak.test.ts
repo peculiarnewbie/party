@@ -29,17 +29,13 @@ type RpsSoakState = {
     }[];
 };
 
-function isRpsSnapshot(message: MessageEnvelope) {
-    return message.type === "rps:snapshot";
+function isRpsState(message: MessageEnvelope) {
+    return message.type === "rps:state";
 }
 
-function isRpsSyncResponse(message: MessageEnvelope) {
-    return message.type === "rps:sync_response";
-}
-
-function isRpsEvent(eventType: string) {
+function isRpsAction(actionType: string) {
     return (message: MessageEnvelope) =>
-        message.type === "rps:event" && message.data.type === eventType;
+        message.type === "rps:action" && message.data.type === actionType;
 }
 
 async function join(
@@ -105,7 +101,7 @@ async function selectRpsAndStart(
 
     const startCursor = client.cursor();
     client.send({ type: "start", playerId, playerName, data: {} });
-    await client.waitForMessage(isRpsSnapshot, { since: startCursor });
+    await client.waitForMessage(isRpsState, { since: startCursor });
 
     const bestOfCursor = client.cursor();
     client.send({
@@ -114,7 +110,7 @@ async function selectRpsAndStart(
         playerName,
         data: { bestOf: 1 },
     });
-    await client.waitForMessage(isRpsEvent("best_of_changed"), {
+    await client.waitForMessage(isRpsAction("best_of_changed"), {
         since: bestOfCursor,
     });
 }
@@ -160,7 +156,7 @@ async function playRpsSoakRoom(roomIndex: number) {
                     playerName: "Player 0",
                     data: {},
                 });
-                await host.waitForMessage(isRpsEvent("round_advanced"), {
+                await host.waitForMessage(isRpsAction("round_advanced"), {
                     since: cursor,
                 });
                 continue;
@@ -187,7 +183,7 @@ async function playRpsSoakRoom(roomIndex: number) {
                 playerName: names.get(firstId)!,
                 data: { choice: firstChoice },
             });
-            await first.waitForMessage(isRpsEvent("throw_registered"), {
+            await first.waitForMessage(isRpsState, {
                 since: firstCursor,
             });
 
@@ -213,7 +209,7 @@ async function playRpsSoakRoom(roomIndex: number) {
                     names.get(secondId)!,
                 );
                 clients.set(secondId, replacement);
-                await replacement.waitForMessage(isRpsSyncResponse);
+                await replacement.waitForMessage(isRpsState);
                 await withRoom(roomId, (_, instance) => {
                     instance.clearCachedAdapter();
                 });
@@ -228,7 +224,7 @@ async function playRpsSoakRoom(roomIndex: number) {
                 playerName: names.get(secondId)!,
                 data: { choice: "paper" },
             });
-            await second.waitForMessage(isRpsEvent("throw_revealed"), {
+            await second.waitForMessage(isRpsState, {
                 since: secondCursor,
             });
         }
@@ -249,7 +245,6 @@ async function playRpsSoakRoom(roomIndex: number) {
         expect(recoveredPendingThrow).toBe(true);
         expect(observed.state.phase).toBe("tournament_over");
         expect(observed.state.winnerId).toMatch(/^player-/);
-        expect(observed.state.eventIndex).toBeGreaterThan(0);
         expect(observed.persisted.gameType).toBe("rps");
         expect(observed.persisted.state).toEqual(observed.state);
         expect(

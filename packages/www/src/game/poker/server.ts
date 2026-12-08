@@ -73,6 +73,22 @@ export const pokerServer = (
         visibilityMode?: PokerVisibilityMode;
     },
 ) => ({
+    sendStateToPlayer(
+        playerId: string,
+        sendTo: (playerId: string, msg: string) => void,
+    ) {
+        const state = stateRef.current;
+        if (!state) return;
+        broadcastServerMessage((message) => sendTo(playerId, message), {
+            type: "poker:state",
+            data: getPlayerView(
+                state,
+                playerId,
+                opts?.visibilityMode ?? "standard",
+            ),
+        });
+    },
+
     initGame(
         players: { id: string; name: string }[],
         broadcast: (msg: string) => void,

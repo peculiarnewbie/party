@@ -96,21 +96,6 @@ test("rps keeps throws private, reconnects, and completes a four-player tourname
             await throwChoice(room, match.player2.id, "scissors", false);
             await expect
                 .poll(async () => {
-                    const entries = await room.eventLog({
-                        playerId: match.player1.id,
-                        direction: "in",
-                        typePrefix: "rps:event",
-                    });
-                    return entries.some((entry) => {
-                        const payload = entry.payload as {
-                            data?: { type?: string };
-                        };
-                        return payload.data?.type === "match_completed";
-                    });
-                })
-                .toBe(true);
-            await expect
-                .poll(async () => {
                     const resolved = await room.waitForGameView<RpsPlayerView>(
                         match.player1.id,
                     );
@@ -132,7 +117,7 @@ test("rps keeps throws private, reconnects, and completes a four-player tourname
                             since: cursor,
                         });
                         return entries.some(
-                            (entry) => entry.type === "rps:sync_response",
+                            (entry) => entry.type === "rps:state",
                         );
                     })
                     .toBe(true);

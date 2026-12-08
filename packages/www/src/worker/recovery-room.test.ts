@@ -49,9 +49,7 @@ async function setup(game?: GameType) {
             data: {},
         });
         await host.waitForMessage(
-            (message) =>
-                message.type === `${game}:state` ||
-                message.type === "rps:sync_response",
+            (message) => message.type === `${game}:state`,
         );
     }
     return { id, host, guest };

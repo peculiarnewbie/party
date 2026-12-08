@@ -314,24 +314,35 @@ describe("room-storage", () => {
                 { component: "room-storage" },
             );
 
-            const storedRows = ctx.storage.sql
-                .exec<{
-                    session_id: string;
-                    player_id: string;
-                }>("SELECT session_id, player_id FROM game_participants")
-                .toArray();
             const loaded = runObservedSync(
                 loadRoomState(ctx),
                 "room-storage.load",
                 { component: "room-storage" },
             );
 
-            expect(storedRows).toEqual([
-                { session_id: "session-current", player_id: "p3" },
-            ]);
+            expect(loaded.gameSessionId).toBe("session-current");
             expect(loaded.gameParticipants).toEqual([
                 { playerId: "p3", status: "active" },
             ]);
+
+            runObservedSync(
+                persistRoomState(ctx, {
+                    ...createDefaultState(),
+                    gameSessionId: null,
+                    gameParticipants: [
+                        { playerId: pid("p3"), status: "active" },
+                    ],
+                }),
+                "room-storage.persist",
+                { component: "room-storage" },
+            );
+            const cleared = runObservedSync(
+                loadRoomState(ctx),
+                "room-storage.load",
+                { component: "room-storage" },
+            );
+            expect(cleared.gameSessionId).toBeNull();
+            expect(cleared.gameParticipants).toEqual([]);
         });
     });
 

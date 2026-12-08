@@ -1,5 +1,5 @@
 import * as Alchemy from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as State from "alchemy/State";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -25,7 +25,7 @@ export const makeQuizManagerStack = (
             const isProduction = stack.stage === "prod";
             const db = yield* Cloudflare.D1.Database("DB", {
                 name: isProduction ? "quiz-manager" : undefined,
-                migrationsDir: "./drizzle",
+                migrations: "./drizzle",
             });
 
             const app = yield* Cloudflare.Website.Vite("QuizManagerApp", {
@@ -46,8 +46,8 @@ export const makeQuizManagerStack = (
                 },
                 env: {
                     DB: db,
-                    ADMIN_PASSWORD: Config.redacted("ADMIN_PASSWORD"),
-                    SESSION_SECRET: Config.redacted("SESSION_SECRET"),
+                    ADMIN_PASSWORD: Config.Redacted("ADMIN_PASSWORD"),
+                    SESSION_SECRET: Config.Redacted("SESSION_SECRET"),
                 },
             });
 

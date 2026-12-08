@@ -18,13 +18,6 @@ vi.mock("cloudflare:workers", () => {
 const { GameRoom } = await import("./ws");
 const { GAME_SNAPSHOT_KEY, ROOM_STATE_KEY } = await import("./room-storage");
 
-type ParticipantRow = {
-    player_id: string;
-    status: string;
-    joined_at: number;
-    updated_at: number;
-};
-
 type LoggedEntry = {
     message?: string;
     level?: string;
@@ -109,8 +102,9 @@ class WorkerResponse {
 
 function createMockContext() {
     const kv = new Map<string, string>();
-    const participants = new Map<string, ParticipantRow[]>();
+    const capabilities = new Map<string, string>();
     const sockets: FakeWebSocket[] = [];
+    let alarm: number | null = null;
 
     const ctx = {
         id: {
@@ -154,63 +148,59 @@ function createMockContext() {
                     }
 
                     if (
-                        normalized.includes(
-                            "SELECT player_id, status FROM game_participants",
+                        normalized.startsWith(
+                            "SELECT capability_hash FROM player_capabilities",
                         )
                     ) {
-                        const sessionId = params[0] as string;
-                        const rows = [...(participants.get(sessionId) ?? [])]
-                            .sort((a, b) => a.joined_at - b.joined_at)
-                            .map((row) => ({
-                                player_id: row.player_id,
-                                status: row.status,
-                            })) as Row[];
-                        return { toArray: () => rows };
+                        const value = capabilities.get(params[0] as string);
+                        return {
+                            toArray: () =>
+                                value === undefined
+                                    ? ([] as Row[])
+                                    : ([{ capability_hash: value }] as Row[]),
+                        };
                     }
 
                     if (
                         normalized.startsWith(
-                            "DELETE FROM game_participants WHERE session_id",
+                            "INSERT INTO player_capabilities",
                         )
                     ) {
-                        participants.delete(params[0] as string);
+                        capabilities.set(
+                            params[0] as string,
+                            params[1] as string,
+                        );
                         return { toArray: () => [] as Row[] };
                     }
 
                     if (
-                        normalized.startsWith("INSERT INTO game_participants")
+                        normalized.startsWith(
+                            "DELETE FROM player_capabilities",
+                        )
                     ) {
-                        for (let index = 0; index < params.length; index += 5) {
-                            const sessionId = params[index] as string;
-                            const rows = participants.get(sessionId) ?? [];
-                            rows.push({
-                                player_id: params[index + 1] as string,
-                                status: params[index + 2] as string,
-                                joined_at: params[index + 3] as number,
-                                updated_at: params[index + 4] as number,
-                            });
-                            participants.set(sessionId, rows);
-                        }
-                        return { toArray: () => [] as Row[] };
-                    }
-
-                    if (normalized === "DELETE FROM game_participants") {
-                        participants.clear();
+                        capabilities.delete(params[0] as string);
                         return { toArray: () => [] as Row[] };
                     }
 
                     throw new Error(`Unexpected SQL query: ${normalized}`);
                 },
             },
-            async setAlarm() {
-                return undefined;
+            transactionSync<T>(fn: () => T) {
+                return fn();
+            },
+            async getAlarm() {
+                return alarm;
+            },
+            async setAlarm(time: number) {
+                alarm = time;
             },
             async deleteAlarm() {
-                return undefined;
+                alarm = null;
             },
             async deleteAll() {
                 kv.clear();
-                participants.clear();
+                capabilities.clear();
+                alarm = null;
             },
         },
         blockConcurrencyWhile<T>(fn: () => Promise<T> | T) {

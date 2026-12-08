@@ -1,5 +1,5 @@
-import * as Cloudflare from "alchemy/Cloudflare";
-import * as Test from "alchemy/Test/Vitest";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Test from "@alchemy.run/test/Vitest";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -21,12 +21,12 @@ type MessageWaiter = {
     timeout: ReturnType<typeof setTimeout>;
 };
 
-class WorkerReadinessError extends Schema.TaggedErrorClass<WorkerReadinessError>()(
+class WorkerReadinessError extends Schema.TaggedError<WorkerReadinessError>()(
     "WorkerReadinessError",
     { message: Schema.String },
 ) {}
 
-class WebSocketReadinessError extends Schema.TaggedErrorClass<WebSocketReadinessError>()(
+class WebSocketReadinessError extends Schema.TaggedError<WebSocketReadinessError>()(
     "WebSocketReadinessError",
     { message: Schema.String },
 ) {}

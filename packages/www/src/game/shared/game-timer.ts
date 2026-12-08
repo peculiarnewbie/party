@@ -20,6 +20,25 @@ export function createGameTimer(
 ): GameTimer {
     if (!ctx) return { schedule: undefined, clear: () => {} };
 
+    if (ctx.scheduleGameTimer) {
+        const scheduleGameTimer = ctx.scheduleGameTimer;
+        let cancel: (() => void) | null = null;
+
+        return {
+            schedule: () => {
+                cancel?.();
+                cancel = scheduleGameTimer(delayMs, (broadcast, sendTo) => {
+                    cancel = null;
+                    onElapsed(broadcast, sendTo);
+                });
+            },
+            clear: () => {
+                cancel?.();
+                cancel = null;
+            },
+        };
+    }
+
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     return {

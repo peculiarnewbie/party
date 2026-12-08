@@ -5,8 +5,6 @@ import type {
     RoomStatePayload,
 } from "~/game";
 import { GAME_RULES } from "~/game";
-import { createRpsGameConnection } from "~/game/rps/create-game-connection";
-import type { RpsConnection } from "~/game/rps/connection";
 import type { RoomClientPool } from "./types";
 import type {
     ConnectionStatus,
@@ -343,34 +341,8 @@ export function createPartyDevtoolsApi(pool: RoomClientPool): PartyDevtoolsApi {
             const roomState = client.roomState();
             const activeGame = roomState?.activeGameType;
             if (!activeGame) return null;
-            if (activeGame === "rps") {
-                let created = false;
-                const connection = client.getGameConnection<RpsConnection>(
-                    "rps",
-                    () => {
-                        created = true;
-                        return createRpsGameConnection(
-                            client.transport,
-                            () => ({
-                                playerId: client.identity().id,
-                                playerName: client.identity().name,
-                            }),
-                        );
-                    },
-                );
-                if (created) {
-                    connection.send({
-                        type: "rps:sync",
-                        data: { lastSnapshotIndex: 0, lastEventIndex: 0 },
-                    });
-                }
-                return connection.view();
-            }
-            const stateType =
-                activeGame === "quiz"
-                    ? "__quiz_no_state__"
-                    : `${activeGame.replace(/_/g, activeGame.includes(":") ? "" : "_")}:state`;
             const prefixMap: Record<string, string> = {
+                quiz: "quiz:state",
                 go_fish: "go_fish:state",
                 poker: "poker:state",
                 backwards_poker: "poker:state",

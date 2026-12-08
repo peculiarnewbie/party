@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect";
-import { HttpEffect } from "effect/unstable/http";
-import { RpcSerialization, RpcServer } from "effect/unstable/rpc";
+import { HttpEffect } from "effect/http";
+import { RpcSerialization, RpcServer } from "effect/rpc";
 import {
     AuthenticationError,
     QuizNotFoundError,

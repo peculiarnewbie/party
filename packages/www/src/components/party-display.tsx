@@ -8,7 +8,6 @@ import { SvgDice } from "~/assets/svg-dice";
 import { SvgToken } from "~/assets/svg-token";
 import { JoinQr } from "./join-qr";
 import { PlayerAvatar, SoundToggle } from "./casino";
-import { PokerTableDisplay } from "./poker/poker-table-display";
 
 const TILTS = ["-2deg", "1.5deg", "-1deg", "2.5deg", "-3deg", "1deg"];
 
@@ -84,10 +83,7 @@ export function PartyDisplay(props: { roomId: string }) {
                     <Show
                         when={state().game}
                         fallback={
-                            <Show
-                                when={state().poker}
-                                fallback={
-                                    <div class="grid md:grid-cols-[1fr_42%] min-h-[calc(100vh-58px)]">
+                            <div class="grid md:grid-cols-[1fr_42%] min-h-[calc(100vh-58px)]">
                                         <section class="flex flex-col justify-center px-10 py-12 lg:px-20 animate-rise-in">
                                             <div class="self-start font-bebas text-xl tracking-[.18em] bg-[#c0261a] text-[#ddd5c4] px-4 pt-1.5 pb-1 mb-5">
                                                 Bring everyone to the table
@@ -257,20 +253,6 @@ export function PartyDisplay(props: { roomId: string }) {
                                             </div>
                                         </aside>
                                     </div>
-                                }
-                            >
-                                {(view) => (
-                                    <PokerTableDisplay
-                                        view={view()}
-                                        title={
-                                            state().activeGameType ===
-                                            "backwards_poker"
-                                                ? "Backwards Poker"
-                                                : "Texas Hold’em"
-                                        }
-                                    />
-                                )}
-                            </Show>
                         }
                     >
                         {(game) => <PartyGameDisplay game={game()} />}

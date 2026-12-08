@@ -1,23 +1,17 @@
 import { createSignal, type Accessor } from "solid-js";
 import type { ConnectionStatus, TransportMessage } from "./types";
 
-import { Schema } from "effect";
-import { createRpsRpcClient } from "~/game/rps/rpc-client";
-
-const roomSessionSchema = Schema.Struct({
-    data: Schema.Struct({ gameSessionId: Schema.NullOr(Schema.String) }),
-});
-
 const MESSAGE_LOG_LIMIT = 500;
 
 export interface RoomTransport {
     status: Accessor<ConnectionStatus>;
-    rps?: ReturnType<typeof createRpsRpcClient>;
     send(message: unknown): void;
     subscribe(handler: (message: Record<string, unknown>) => void): () => void;
     latest(type: string): unknown | null;
+    clearLatest(predicate?: (type: string) => boolean): void;
     connect(): void;
     disconnect(): void;
+    setPlayerName(name: string): void;
     setSessionToken(token: string): void;
     dispose(): void;
     messageLog: Accessor<readonly TransportMessage[]>;
@@ -62,9 +56,9 @@ export function createWebSocketRoomTransport(
         clearTimeout(watchdog);
         clearInterval(heartbeat);
     };
+    let playerName = options.playerName;
     let sessionToken = options.sessionToken ?? null;
     let messageId = 0;
-    let gameSessionId: string | null = null;
     const subscribers = new Set<(message: Record<string, unknown>) => void>();
     const latestByType = new Map<string, unknown>();
 
@@ -86,12 +80,6 @@ export function createWebSocketRoomTransport(
     const publish = (message: Record<string, unknown>) => {
         const type = messageType(message);
         latestByType.set(type, message);
-        if (type === "room_state") {
-            const decoded =
-                Schema.decodeUnknownOption(roomSessionSchema)(message);
-            if (decoded._tag === "Some")
-                gameSessionId = decoded.value.data.gameSessionId;
-        }
         for (const handler of subscribers) {
             handler(message);
         }
@@ -170,7 +158,7 @@ export function createWebSocketRoomTransport(
             }, 30_000);
             const identify = {
                 playerId: options.playerId,
-                playerName: options.playerName,
+                playerName,
                 sessionToken,
                 type: "identify",
                 data: {},
@@ -271,12 +259,18 @@ export function createWebSocketRoomTransport(
         const payload = JSON.stringify(authenticatedMessage);
         ws.send(payload);
         if (import.meta.env.DEV) {
-            const parsed = parseMessage(payload);
+            const type =
+                typeof authenticatedMessage === "object" &&
+                authenticatedMessage !== null
+                    ? messageType(
+                          authenticatedMessage as Record<string, unknown>,
+                      )
+                    : "unknown";
             appendLog({
                 direction: "out",
                 timestamp: Date.now(),
-                type: parsed ? messageType(parsed) : "unknown",
-                payload: redactSessionToken(parsed ?? authenticatedMessage),
+                type,
+                payload: redactSessionToken(authenticatedMessage),
                 byteSize: payload.length,
             });
         }
@@ -290,6 +284,18 @@ export function createWebSocketRoomTransport(
     };
 
     const latest = (type: string) => latestByType.get(type) ?? null;
+
+    const clearLatest = (predicate?: (type: string) => boolean) => {
+        if (!predicate) {
+            latestByType.clear();
+            return;
+        }
+        for (const key of latestByType.keys()) {
+            if (predicate(key)) {
+                latestByType.delete(key);
+            }
+        }
+    };
 
     const dispose = () => {
         disposed = true;
@@ -308,17 +314,15 @@ export function createWebSocketRoomTransport(
 
     return {
         status,
-        rps: createRpsRpcClient({
-            url: `/api/room/${options.roomId}/rpc`,
-            playerId: options.playerId,
-            sessionToken: () => sessionToken,
-            gameSessionId: () => gameSessionId,
-        }),
         send,
         subscribe,
         latest,
+        clearLatest,
         connect,
         disconnect,
+        setPlayerName: (name) => {
+            playerName = name;
+        },
         setSessionToken: (token) => {
             sessionToken = token;
         },
@@ -363,8 +367,20 @@ export function wrapWebSocketAsTransport(ws: WebSocket): RoomTransport {
             return () => subscribers.delete(sub);
         },
         latest: (type) => latestByType.get(type) ?? null,
+        clearLatest: (predicate) => {
+            if (!predicate) {
+                latestByType.clear();
+                return;
+            }
+            for (const key of latestByType.keys()) {
+                if (predicate(key)) {
+                    latestByType.delete(key);
+                }
+            }
+        },
         connect: () => {},
         disconnect: () => ws.close(),
+        setPlayerName: () => {},
         setSessionToken: () => {},
         dispose: () => {
             ws.removeEventListener("message", handler);

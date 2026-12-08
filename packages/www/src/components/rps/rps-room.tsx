@@ -55,7 +55,7 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
 
     onCleanup(
         props.connection.subscribe((event) => {
-            if (event.type === "rps:event") {
+            if (event.type === "rps:action") {
                 if (event.data.type === "round_advanced") {
                     showAnnouncement(
                         getRoundLabel(

@@ -17,26 +17,27 @@
     },
     "dependencies": {
         "@party/effect-utils": "workspace:*",
-        "@tanstack/solid-router": "2.0.0-rc.8",
-        "drizzle-orm": "^0.38.0",
-        "effect": "4.0.0-beta.102",
-        "nanoid": "^5.1.6",
-        "solid-js": "2.0.0-rc.9",
-        "@solidjs/web": "2.0.0-rc.9"
+        "@tanstack/solid-router": "2.0.0-rc.12",
+        "drizzle-orm": "^0.45.4",
+        "effect": "4.2.1",
+        "nanoid": "^6.0.2",
+        "solid-js": "2.0.5",
+        "@solidjs/web": "2.0.5"
     },
     "devDependencies": {
-        "@cloudflare/workers-types": "5.20260809.1",
-        "@effect/platform-node": "4.0.0-beta.102",
-        "@tailwindcss/vite": "^4.1.18",
-        "drizzle-kit": "^0.31.0",
-        "alchemy": "2.0.0-beta.70",
-        "tailwindcss": "^4.1.18",
-        "tsx": "^4.21.0",
-        "typescript": "^5.7.2",
-        "vite": "^8.0.7",
+        "@alchemy.run/cloudflare": "2.0.0-beta.88",
+        "@cloudflare/workers-types": "5.20261203.1",
+        "@effect/platform-node": "4.2.1",
+        "@tailwindcss/vite": "^4.3.5",
+        "drizzle-kit": "^0.31.11",
+        "alchemy": "2.0.0-beta.88",
+        "tailwindcss": "^4.3.5",
+        "tsx": "^4.23.15",
+        "typescript": "^6.0.3",
+        "vite": "^8.4.1",
         "vite-plugin-solid": "3.0.0-next.27",
-        "vitest": "^4.1.4",
-        "@tanstack/router-plugin": "1.168.40",
-        "@cloudflare/vitest-pool-workers": "^0.20.3"
+        "vitest": "^5.1.2",
+        "@tanstack/router-plugin": "1.170.1",
+        "@cloudflare/vitest-plugin": "^1.10.3"
     }
 }

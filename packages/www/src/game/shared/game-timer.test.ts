@@ -10,7 +10,6 @@ afterEach(() => {
 describe("game timer", () => {
     function makeContext(setGameTimer = vi.fn()): GameAdapterContext {
         return {
-            endGameAndPersist: vi.fn(),
             persistGameSnapshot: vi.fn(),
             getHostPlayerId: () => null,
             setGameTimer,
@@ -93,5 +92,43 @@ describe("game timer", () => {
         expect(() => timer.clear()).not.toThrow();
         vi.runAllTimers();
         expect(elapsed).not.toHaveBeenCalled();
+    });
+
+    it("delegates to scheduleGameTimer when provided on adapter context", () => {
+        const cancelFirst = vi.fn();
+        const cancelSecond = vi.fn();
+        const scheduleGameTimer = vi
+            .fn()
+            .mockImplementationOnce(() => cancelFirst)
+            .mockImplementationOnce(() => cancelSecond);
+
+        const context: GameAdapterContext = {
+            ...makeContext(),
+            scheduleGameTimer,
+        };
+        const elapsed = vi.fn();
+        const timer = createGameTimer(context, 250, elapsed);
+
+        timer.schedule?.(vi.fn(), vi.fn());
+        expect(scheduleGameTimer).toHaveBeenCalledWith(250, expect.any(Function));
+
+        timer.schedule?.(vi.fn(), vi.fn());
+        expect(cancelFirst).toHaveBeenCalledOnce();
+        expect(scheduleGameTimer).toHaveBeenCalledTimes(2);
+
+        const freshBroadcast = vi.fn();
+        const freshSendTo = vi.fn();
+        const onElapsed = scheduleGameTimer.mock.calls.at(-1)?.[1] as
+            | ((
+                  broadcast: (msg: string) => void,
+                  sendTo: (playerId: string, msg: string) => void,
+              ) => void)
+            | undefined;
+        expect(onElapsed).toBeTypeOf("function");
+        onElapsed?.(freshBroadcast, freshSendTo);
+        expect(elapsed).toHaveBeenCalledWith(freshBroadcast, freshSendTo);
+
+        timer.clear();
+        expect(cancelSecond).not.toHaveBeenCalled();
     });
 });

@@ -1,10 +1,10 @@
 import { Effect, Layer } from "effect";
-import { FetchHttpClient } from "effect/unstable/http";
+import { FetchHttpClient } from "effect/http";
 import {
     RpcClient,
     RpcSerialization,
     type RpcClientError,
-} from "effect/unstable/rpc";
+} from "effect/rpc";
 import { createMemo, createSignal, onCleanup } from "solid-js";
 import { QuizApi } from "./contract";
 

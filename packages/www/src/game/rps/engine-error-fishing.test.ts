@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import fc from "fast-check";
-import { createRpsEngine } from "./engine-new";
+import { rpsServer } from "./server";
+import type { RpsState } from "./types";
 
 const rpsChoiceArb = fc.constantFrom<"rock" | "paper" | "scissors">(
     "rock",
@@ -19,26 +20,29 @@ function driveGame(
     actions: { playerId: string; choice: "rock" | "paper" | "scissors" }[],
     playerIds: string[],
 ) {
+    const stateRef: { current: RpsState | null } = { current: null };
     const broadcast = vi.fn();
     const sendTo = vi.fn();
-    const engine = createRpsEngine({ broadcast, sendTo });
-    engine.initGame(makePlayers(playerIds.length), null);
+    const server = rpsServer(stateRef);
+    server.initGame(makePlayers(playerIds.length), null, broadcast, sendTo);
 
     for (const action of actions) {
-        engine.processMessage(
-            JSON.stringify({
+        server.processMessage(
+            {
                 type: "rps:throw",
                 playerId: action.playerId,
                 playerName: action.playerId,
                 data: { choice: action.choice },
-            }),
+            },
+            broadcast,
+            sendTo,
         );
     }
 
-    return { engine, broadcast, sendTo };
+    return { server, stateRef, broadcast, sendTo };
 }
 
-describe("RPS engine error fishing", () => {
+describe("RPS server error fishing", () => {
     it("no errors with 2 players, random throws", () => {
         fc.assert(
             fc.property(
@@ -157,38 +161,47 @@ describe("RPS engine error fishing", () => {
             fc.property(
                 fc.array(actionArb, { minLength: 1, maxLength: 150 }),
                 (actions) => {
+                    const stateRef: { current: RpsState | null } = {
+                        current: null,
+                    };
                     const broadcast = vi.fn();
                     const sendTo = vi.fn();
-                    const engine = createRpsEngine({ broadcast, sendTo });
-                    engine.initGame(makePlayers(8), null);
+                    const server = rpsServer(stateRef);
+                    server.initGame(makePlayers(8), null, broadcast, sendTo);
 
                     for (const action of actions) {
                         if (action.type === "throw") {
-                            engine.processMessage(
-                                JSON.stringify({
+                            server.processMessage(
+                                {
                                     type: "rps:throw",
                                     playerId: action.playerId,
                                     playerName: action.playerId,
                                     data: { choice: action.choice },
-                                }),
+                                },
+                                broadcast,
+                                sendTo,
                             );
                         } else if (action.type === "next_round") {
-                            engine.processMessage(
-                                JSON.stringify({
+                            server.processMessage(
+                                {
                                     type: "rps:next_round",
                                     playerId: action.playerId,
                                     playerName: action.playerId,
                                     data: {},
-                                }),
+                                },
+                                broadcast,
+                                sendTo,
                             );
                         } else if (action.type === "set_best_of") {
-                            engine.processMessage(
-                                JSON.stringify({
+                            server.processMessage(
+                                {
                                     type: "rps:set_best_of",
                                     playerId: action.playerId,
                                     playerName: action.playerId,
                                     data: { bestOf: action.bestOf },
-                                }),
+                                },
+                                broadcast,
+                                sendTo,
                             );
                         }
                     }

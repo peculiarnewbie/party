@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
 const identifierSchema = Schema.String.check(
-    Schema.isLengthBetween(1, 64),
+    Schema.isBetweenLength(1, 64),
     Schema.isPattern(/^[A-Za-z0-9_-]+$/),
 );
 

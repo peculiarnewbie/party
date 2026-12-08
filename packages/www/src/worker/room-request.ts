@@ -6,10 +6,7 @@ export async function handleRoomRequest(
     env: Pick<Env, "WS">,
 ): Promise<Response> {
     const upgradeHeader = request.headers.get("Upgrade");
-    if (
-        !/\/rpc\/?$/.test(new URL(request.url).pathname) &&
-        upgradeHeader?.toLowerCase() !== "websocket"
-    ) {
+    if (upgradeHeader?.toLowerCase() !== "websocket") {
         return new Response("Worker expected Upgrade: websocket", {
             status: 426,
         });

@@ -1,92 +1,33 @@
-import { SixNimmtRoom } from "~/components/six-nimmt/six-nimmt-room";
-import {
-    sixNimmtPlayerViewSchema,
-    sixNimmtServerMessageSchema,
-} from "~/game/six-nimmt/schemas";
-import type { SixNimmtConnection } from "~/game/six-nimmt/connection";
 import { createFileRoute } from "@tanstack/solid-router";
-import { createMemo, onSettled, Switch, Match, Show, lazy } from "solid-js";
+import {
+    createMemo,
+    lazy,
+    Loading,
+    Match,
+    onSettled,
+    Show,
+    Switch,
+} from "solid-js";
+import { Dynamic } from "@solidjs/web";
 import { RoomRecoveryPanel } from "~/components/room-recovery";
 import { RoomLobby } from "~/components/room-lobby";
-import { SampleQuizRoom } from "~/components/sample-quiz-room";
-import { GoFishRoom } from "~/components/go-fish/go-fish-room";
-import { PokerRoom } from "~/components/poker/poker-room";
-import { createGameConnectionFromTransport } from "~/game/connection-from-transport";
-import type { PokerConnection } from "~/game/poker/connection";
-import { pokerPlayerViewSchema, pokerServerMessageSchema } from "~/game/poker";
-import {
-    goFishPlayerViewSchema,
-    goFishServerMessageSchema,
-} from "~/game/go-fish";
-import {
-    blackjackPlayerViewSchema,
-    blackjackServerMessageSchema,
-} from "~/game/blackjack";
-import {
-    yahtzeePlayerViewSchema,
-    yahtzeeServerMessageSchema,
-} from "~/game/yahtzee";
-import {
-    perudoPlayerViewSchema,
-    perudoServerMessageSchema,
-} from "~/game/perudo";
-import { herdPlayerViewSchema, herdServerMessageSchema } from "~/game/herd";
-import {
-    funFactsPlayerViewSchema,
-    funFactsServerMessageSchema,
-} from "~/game/fun-facts";
-import {
-    cheeseThiefPlayerViewSchema,
-    cheeseThiefServerMessageSchema,
-} from "~/game/cheese-thief";
-import {
-    cockroachPokerPlayerViewSchema,
-    cockroachPokerServerMessageSchema,
-} from "~/game/cockroach-poker";
-import { flip7PlayerViewSchema, flip7ServerMessageSchema } from "~/game/flip-7";
-import { skullPlayerViewSchema, skullServerMessageSchema } from "~/game/skull";
-import { spicyPlayerViewSchema, spicyServerMessageSchema } from "~/game/spicy";
-import type { YahtzeeConnection } from "~/game/yahtzee/connection";
-import type { GoFishConnection } from "~/game/go-fish/connection";
-import type { BlackjackConnection } from "~/game/blackjack/connection";
-import type { Flip7Connection } from "~/game/flip-7/connection";
-import type { PerudoConnection } from "~/game/perudo/connection";
-import type { CheeseThiefConnection } from "~/game/cheese-thief/connection";
-import type { CockroachPokerConnection } from "~/game/cockroach-poker/connection";
-import type { SkullConnection } from "~/game/skull/connection";
-import type { SpicyConnection } from "~/game/spicy/connection";
-import type { FunFactsConnection } from "~/game/fun-facts/connection";
-import type { RpsConnection } from "~/game/rps/connection";
-import type { HerdConnection } from "~/game/herd/connection";
-import type { QuizConnection } from "~/game/quiz/connection";
-import {
-    quizPlayerViewSchema,
-    quizServerMessageSchema,
-} from "~/game/quiz/schemas";
-import { BlackjackRoom } from "~/components/blackjack/blackjack-room";
-import { YahtzeeRoom } from "~/components/yahtzee/yahtzee-room";
-import { PerudoRoom } from "~/components/perudo/perudo-room";
-import { RpsRoom } from "~/components/rps/rps-room";
-import { HerdRoom } from "~/components/herd/herd-room";
-import { FunFactsRoom } from "~/components/fun-facts/fun-facts-room";
-import { CheeseThiefRoom } from "~/components/cheese-thief/cheese-thief-room";
-import { CockroachPokerRoom } from "~/components/cockroach-poker/cockroach-poker-room";
-import { Flip7Room } from "~/components/flip-7/flip-7-room";
-import { SkullRoom } from "~/components/skull/skull-room";
-import { SpicyRoom } from "~/components/spicy/spicy-room";
-import {
-    type GameType,
-    type GameParticipantStatus,
-    type MessageType,
-    type RoomStatePayload,
-    isPokerGameType,
+import type {
+    GameParticipantStatus,
+    GameType,
+    MessageType,
+    RoomStatePayload,
 } from "~/game";
-import { setCookie } from "~/utils/cookies";
-import { normalizeRoomId } from "~/utils/room-id";
-import { createRpsGameConnection } from "~/game/rps/create-game-connection";
+import { getClientGameEntry } from "~/room/client-game-registry";
 import { createRoomClientPool } from "~/room/room-client-pool";
 import { installPartyDevtoolsApi } from "~/room/devtools-api";
-import { PartyDisplay } from "~/components/party-display";
+import { setCookie } from "~/utils/cookies";
+import { normalizeRoomId } from "~/utils/room-id";
+
+const PartyDisplay = lazy(() =>
+    import("~/components/party-display").then((module) => ({
+        default: module.PartyDisplay,
+    })),
+);
 
 const MultiplayerDevtools = lazy(() =>
     import("~/components/dev/multiplayer-devtools").then((module) => ({
@@ -121,7 +62,9 @@ function RouteComponent() {
     const search = Route.useSearch();
     return (
         <Show when={search().view === "display"} fallback={<PlayerRoom />}>
-            <PartyDisplay roomId={normalizeRoomId(params().roomId)} />
+            <Loading fallback={<RoomLoadingFallback label="Loading display…" />}>
+                <PartyDisplay roomId={normalizeRoomId(params().roomId)} />
+            </Loading>
         </Show>
     );
 }
@@ -156,6 +99,14 @@ function PlayerRoom() {
     const selectedGameType = createMemo(() => roomState().selectedGameType);
     const activeGameType = createMemo(() => roomState().activeGameType);
     const gameParticipants = createMemo(() => roomState().gameParticipants);
+    const activeGameEntry = createMemo(() =>
+        getClientGameEntry(activeGameType()),
+    );
+    const allowLateJoin = () => activeGameEntry()?.allowLateJoin === true;
+    const isInlineLeaveButton = () =>
+        activeGameEntry()?.leaveButtonMode === "inline";
+    const layout = (): "controller" | "table" =>
+        search().view === "controller" ? "controller" : "table";
 
     const persistName = (nextName: string) => {
         if (client().identity().origin === "browser") {
@@ -190,19 +141,24 @@ function PlayerRoom() {
     const resumeRoom = () => send("resume_room");
     const restartRoom = () => send("restart_room");
 
+    const handleLayoutChange = (nextLayout: "controller" | "table") => {
+        void navigate({
+            search: {
+                ...search(),
+                view: nextLayout === "controller" ? "controller" : undefined,
+            },
+            replace: true,
+        });
+    };
+
+    const handleGraceChange = (seconds: number | null) =>
+        send("set_disconnect_grace", undefined, { seconds });
+
     const isJoined = () => players().some((player) => player.id === playerId());
     const envelope = () => ({
         playerId: playerId(),
         playerName: name(),
     });
-    const gameConnection = <T,>(
-        key: string,
-        options: Parameters<typeof createGameConnectionFromTransport>[1],
-    ) =>
-        client().getGameConnection(key, () =>
-            createGameConnectionFromTransport(client().transport, options),
-        ) as T;
-    const isActivePokerGame = () => isPokerGameType(activeGameType());
     const myGameParticipant = createMemo(
         () =>
             gameParticipants().find(
@@ -218,7 +174,7 @@ function PlayerRoom() {
             (myGameParticipant() !== null &&
                 myGameStatus() !== "left_game" &&
                 myGameStatus() !== "sitting_out") ||
-            (isActivePokerGame() &&
+            (allowLateJoin() &&
                 isJoined() &&
                 myGameStatus() !== "left_game" &&
                 myGameStatus() !== "sitting_out"),
@@ -259,28 +215,9 @@ function PlayerRoom() {
                             isHost={isHost()}
                             isJoined={isJoined()}
                             selectedGameType={selectedGameType()}
-                            layout={
-                                search().view === "controller"
-                                    ? "controller"
-                                    : "table"
-                            }
-                            onLayoutChange={(layout) => {
-                                void navigate({
-                                    search: {
-                                        ...search(),
-                                        view:
-                                            layout === "controller"
-                                                ? "controller"
-                                                : undefined,
-                                    },
-                                    replace: true,
-                                });
-                            }}
-                            onGraceChange={(seconds) =>
-                                send("set_disconnect_grace", undefined, {
-                                    seconds,
-                                })
-                            }
+                            layout={layout()}
+                            onLayoutChange={handleLayoutChange}
+                            onGraceChange={handleGraceChange}
                             onJoin={join}
                             onLeave={leave}
                             onSelectGame={selectGame}
@@ -290,7 +227,7 @@ function PlayerRoom() {
                     <Match
                         when={
                             roomPhase() === "playing" &&
-                            isActivePokerGame() &&
+                            allowLateJoin() &&
                             !isJoined()
                         }
                     >
@@ -307,28 +244,9 @@ function PlayerRoom() {
                                 (activeGameType() ??
                                     selectedGameType()) as GameType
                             }
-                            layout={
-                                search().view === "controller"
-                                    ? "controller"
-                                    : "table"
-                            }
-                            onLayoutChange={(layout) => {
-                                void navigate({
-                                    search: {
-                                        ...search(),
-                                        view:
-                                            layout === "controller"
-                                                ? "controller"
-                                                : undefined,
-                                    },
-                                    replace: true,
-                                });
-                            }}
-                            onGraceChange={(seconds) =>
-                                send("set_disconnect_grace", undefined, {
-                                    seconds,
-                                })
-                            }
+                            layout={layout()}
+                            onLayoutChange={handleLayoutChange}
+                            onGraceChange={handleGraceChange}
                             onJoin={join}
                             onLeave={leave}
                             onSelectGame={selectGame}
@@ -348,691 +266,42 @@ function PlayerRoom() {
                         />
                     </Match>
                     <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "six_nimmt"
-                        }
+                        when={roomPhase() === "playing" && activeGameType()}
                     >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: SixNimmtConnection =
-                                    gameConnection("six_nimmt", {
-                                        stateType: "six_nimmt:state",
-                                        prefix: "six_nimmt:",
-                                        envelope,
-                                        playerViewSchema:
-                                            sixNimmtPlayerViewSchema,
-                                        serverMessageSchema:
-                                            sixNimmtServerMessageSchema,
-                                    });
-                                return (
-                                    <SixNimmtRoom
-                                        onReturnToLobby={returnToLobby}
-                                        connection={connection}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        layout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "go_fish"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: GoFishConnection =
-                                    gameConnection("go_fish", {
-                                        stateType: "go_fish:state",
-                                        prefix: "go_fish:",
-                                        envelope,
-                                        playerViewSchema:
-                                            goFishPlayerViewSchema,
-                                        serverMessageSchema:
-                                            goFishServerMessageSchema,
-                                    });
-                                return (
-                                    <GoFishRoom
+                        {(gameType) => (
+                            <Show
+                                when={canAccessCurrentGame()}
+                                fallback={
+                                    <GameSessionState
                                         roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        onEndGame={returnToLobby}
-                                        onReturnToLobby={returnToLobby}
+                                        status={myGameStatus()}
                                     />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={roomPhase() === "playing" && isActivePokerGame()}
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: PokerConnection =
-                                    gameConnection("poker", {
-                                        stateType: "poker:state",
-                                        prefix: "poker:",
-                                        envelope,
-                                        playerViewSchema: pokerPlayerViewSchema,
-                                        serverMessageSchema:
-                                            pokerServerMessageSchema,
-                                    });
-                                return (
-                                    <PokerRoom
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        visibilityMode={
-                                            activeGameType() ===
-                                            "backwards_poker"
-                                                ? "backwards"
-                                                : "standard"
-                                        }
-                                        title={
-                                            activeGameType() ===
-                                            "backwards_poker"
-                                                ? "Backwards Poker"
-                                                : "Texas Hold'em"
-                                        }
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "blackjack"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: BlackjackConnection =
-                                    gameConnection("blackjack", {
-                                        stateType: "blackjack:state",
-                                        prefix: "blackjack:",
-                                        envelope,
-                                        playerViewSchema:
-                                            blackjackPlayerViewSchema,
-                                        serverMessageSchema:
-                                            blackjackServerMessageSchema,
-                                    });
-                                return (
-                                    <BlackjackRoom
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={returnToLobby}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "yahtzee"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: YahtzeeConnection =
-                                    gameConnection("yahtzee", {
-                                        stateType: "yahtzee:state",
-                                        prefix: "yahtzee:",
-                                        envelope,
-                                        playerViewSchema:
-                                            yahtzeePlayerViewSchema,
-                                        serverMessageSchema:
-                                            yahtzeeServerMessageSchema,
-                                    });
-                                return (
-                                    <YahtzeeRoom
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        title="Yahtzee"
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "lying_yahtzee"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: YahtzeeConnection =
-                                    gameConnection("yahtzee", {
-                                        stateType: "yahtzee:state",
-                                        prefix: "yahtzee:",
-                                        envelope,
-                                        playerViewSchema:
-                                            yahtzeePlayerViewSchema,
-                                        serverMessageSchema:
-                                            yahtzeeServerMessageSchema,
-                                    });
-                                return (
-                                    <YahtzeeRoom
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        title="Lying Yahtzee"
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "perudo"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: PerudoConnection =
-                                    gameConnection("perudo", {
-                                        stateType: "perudo:state",
-                                        prefix: "perudo:",
-                                        envelope,
-                                        playerViewSchema:
-                                            perudoPlayerViewSchema,
-                                        serverMessageSchema:
-                                            perudoServerMessageSchema,
-                                    });
-                                return (
-                                    <PerudoRoom
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "rps"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: RpsConnection =
-                                    client().getGameConnection("rps", () =>
-                                        createRpsGameConnection(
-                                            client().transport,
-                                            envelope,
-                                        ),
-                                    );
-                                return (
-                                    <RpsRoom
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "herd"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: HerdConnection =
-                                    gameConnection("herd", {
-                                        stateType: "herd:state",
-                                        prefix: "herd:",
-                                        envelope,
-                                        playerViewSchema: herdPlayerViewSchema,
-                                        serverMessageSchema:
-                                            herdServerMessageSchema,
-                                    });
-                                return (
-                                    <HerdRoom
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "fun_facts"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: FunFactsConnection =
-                                    gameConnection("fun_facts", {
-                                        stateType: "fun_facts:state",
-                                        prefix: "fun_facts:",
-                                        envelope,
-                                        playerViewSchema:
-                                            funFactsPlayerViewSchema,
-                                        serverMessageSchema:
-                                            funFactsServerMessageSchema,
-                                    });
-                                return (
-                                    <FunFactsRoom
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "cheese_thief"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: CheeseThiefConnection =
-                                    gameConnection("cheese_thief", {
-                                        stateType: "cheese_thief:state",
-                                        prefix: "cheese_thief:",
-                                        envelope,
-                                        playerViewSchema:
-                                            cheeseThiefPlayerViewSchema,
-                                        serverMessageSchema:
-                                            cheeseThiefServerMessageSchema,
-                                    });
-                                return (
-                                    <CheeseThiefRoom
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "cockroach_poker"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: CockroachPokerConnection =
-                                    gameConnection("cockroach_poker", {
-                                        stateType: "cockroach_poker:state",
-                                        prefix: "cockroach_poker:",
-                                        envelope,
-                                        playerViewSchema:
-                                            cockroachPokerPlayerViewSchema,
-                                        serverMessageSchema:
-                                            cockroachPokerServerMessageSchema,
-                                    });
-                                return (
-                                    <CockroachPokerRoom
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "flip_7"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: Flip7Connection =
-                                    gameConnection("flip_7", {
-                                        stateType: "flip_7:state",
-                                        prefix: "flip_7:",
-                                        envelope,
-                                        playerViewSchema: flip7PlayerViewSchema,
-                                        serverMessageSchema:
-                                            flip7ServerMessageSchema,
-                                    });
-                                return (
-                                    <Flip7Room
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "skull"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: SkullConnection =
-                                    gameConnection("skull", {
-                                        stateType: "skull:state",
-                                        prefix: "skull:",
-                                        envelope,
-                                        playerViewSchema: skullPlayerViewSchema,
-                                        serverMessageSchema:
-                                            skullServerMessageSchema,
-                                    });
-                                return (
-                                    <SkullRoom
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "spicy"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: SpicyConnection =
-                                    gameConnection("spicy", {
-                                        stateType: "spicy:state",
-                                        prefix: "spicy:",
-                                        envelope,
-                                        playerViewSchema: spicyPlayerViewSchema,
-                                        serverMessageSchema:
-                                            spicyServerMessageSchema,
-                                    });
-                                return (
-                                    <SpicyRoom
-                                        initialLayout={
-                                            search().view === "controller"
-                                                ? "controller"
-                                                : "table"
-                                        }
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                        onEndGame={endGame}
-                                        onReturnToLobby={returnToLobby}
-                                    />
-                                );
-                            })()}
-                        </Show>
-                    </Match>
-                    <Match
-                        when={
-                            roomPhase() === "playing" &&
-                            activeGameType() === "quiz"
-                        }
-                    >
-                        <Show
-                            when={canAccessCurrentGame()}
-                            fallback={
-                                <GameSessionState
-                                    roomId={roomId()}
-                                    status={myGameStatus()}
-                                />
-                            }
-                        >
-                            {(() => {
-                                const connection: QuizConnection =
-                                    gameConnection("quiz", {
-                                        stateType: "__quiz_no_state__",
-                                        prefix: "player_answered",
-                                        envelope,
-                                        playerViewSchema: quizPlayerViewSchema,
-                                        serverMessageSchema:
-                                            quizServerMessageSchema,
-                                    });
-                                return (
-                                    <SampleQuizRoom
-                                        roomId={roomId()}
-                                        playerId={playerId()}
-                                        isHost={isHost()}
-                                        connection={connection}
-                                    />
-                                );
-                            })()}
-                        </Show>
+                                }
+                            >
+                                <Show when={activeGameEntry()}>
+                                    {(entry) => (
+                                        <Loading
+                                            fallback={
+                                                <RoomLoadingFallback label="Loading game…" />
+                                            }
+                                        >
+                                            <Dynamic
+                                                component={entry().Component}
+                                                roomId={roomId()}
+                                                playerId={playerId()}
+                                                isHost={isHost()}
+                                                layout={layout()}
+                                                gameType={gameType()}
+                                                client={client()}
+                                                envelope={envelope}
+                                                onEndGame={endGame}
+                                                onReturnToLobby={returnToLobby}
+                                            />
+                                        </Loading>
+                                    )}
+                                </Show>
+                            </Show>
+                        )}
                     </Match>
                 </Switch>
                 <Show
@@ -1045,16 +314,7 @@ function PlayerRoom() {
                 >
                     <div
                         class={
-                            [
-                                "cockroach_poker",
-                                "skull",
-                                "spicy",
-                                "flip_7",
-                                "perudo",
-                                "yahtzee",
-                                "lying_yahtzee",
-                                "go_fish",
-                            ].includes(activeGameType() ?? "")
+                            isInlineLeaveButton()
                                 ? "paper min-h-[52px] px-3 pb-3"
                                 : ""
                         }
@@ -1062,7 +322,7 @@ function PlayerRoom() {
                         <button
                             type="button"
                             onClick={leaveGame}
-                            class={`${["cockroach_poker", "skull", "spicy", "flip_7", "perudo", "yahtzee", "lying_yahtzee", "go_fish"].includes(activeGameType() ?? "") ? "" : "fixed left-3 bottom-3 z-50"} font-bebas text-[.8rem] tracking-[.16em] bg-paper text-tomato border-2 border-ink px-3 pt-1.5 pb-1 shadow-ink-sm transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-ink`}
+                            class={`${isInlineLeaveButton() ? "" : "fixed left-3 bottom-3 z-50"} font-bebas text-[.8rem] tracking-[.16em] bg-paper text-tomato border-2 border-ink px-3 pt-1.5 pb-1 shadow-ink-sm transition-all duration-[120ms] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-ink`}
                         >
                             LEAVE GAME
                         </button>
@@ -1073,6 +333,14 @@ function PlayerRoom() {
                 <MultiplayerDevtools pool={pool} />
             </Show>
         </>
+    );
+}
+
+function RoomLoadingFallback(props: { label: string }) {
+    return (
+        <div class="min-h-screen paper text-[#1a1a1a] font-bebas text-3xl tracking-wider flex items-center justify-center animate-pulse-fast">
+            {props.label}
+        </div>
     );
 }
 

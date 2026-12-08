@@ -17,7 +17,6 @@ function makeRoomState(overrides?: Partial<GameState>): GameState {
         recovery: createRoomRecovery(),
         players: [],
         hostId: null,
-        answers: {},
         phase: "lobby",
         selectedGameType: "quiz",
         activeGameType: null,
@@ -124,8 +123,6 @@ describe("Game Logic", () => {
             expect(messageTypes).toContain("start");
             expect(messageTypes).toContain("end");
             expect(messageTypes).toContain("return_to_lobby");
-            expect(messageTypes).toContain("info");
-            expect(messageTypes).toContain("answer");
         });
     });
 
@@ -171,21 +168,6 @@ describe("Game Logic", () => {
                         playerName: "Host",
                         type: "select_game",
                         data: { gameType: "not_a_game" },
-                    }),
-                ),
-            ).rejects.toMatchObject({
-                _tag: "RoomMessageDecodeError",
-            });
-        });
-
-        it("rejects answer messages without answer data", async () => {
-            await expect(
-                Effect.runPromise(
-                    decodeClientMessage({
-                        playerId: pid("host"),
-                        playerName: "Host",
-                        type: "answer",
-                        data: {},
                     }),
                 ),
             ).rejects.toMatchObject({
@@ -247,21 +229,6 @@ describe("Game Logic", () => {
                 });
             },
         );
-
-        it("rejects oversized answer text at the wire boundary", async () => {
-            await expect(
-                Effect.runPromise(
-                    decodeClientMessage({
-                        playerId: pid("host"),
-                        playerName: "Host",
-                        type: "answer",
-                        data: { answer: "x".repeat(1_001) },
-                    }),
-                ),
-            ).rejects.toMatchObject({
-                _tag: "RoomMessageDecodeError",
-            });
-        });
 
         it("encodes shared server messages with the current wire shape", () => {
             const encoded = encodeServerMessage({

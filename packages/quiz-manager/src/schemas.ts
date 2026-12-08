@@ -85,14 +85,14 @@ export const TagWithCount = Schema.Struct({
 export type TagWithCount = typeof TagWithCount.Type;
 
 const EntityId = Schema.String.check(
-    Schema.isLengthBetween(1, 64),
+    Schema.isBetweenLength(1, 64),
     Schema.isPattern(/^[A-Za-z0-9_-]+$/),
 );
-const QuizTitle = Schema.Trim.check(Schema.isLengthBetween(1, 200));
+const QuizTitle = Schema.Trim.check(Schema.isBetweenLength(1, 200));
 const Description = Schema.Trim.check(Schema.isMaxLength(2_000));
-const QuestionText = Schema.Trim.check(Schema.isLengthBetween(1, 1_000));
-const AnswerText = Schema.Trim.check(Schema.isLengthBetween(1, 500));
-const TagName = Schema.Trim.check(Schema.isLengthBetween(1, 80));
+const QuestionText = Schema.Trim.check(Schema.isBetweenLength(1, 1_000));
+const AnswerText = Schema.Trim.check(Schema.isBetweenLength(1, 500));
+const TagName = Schema.Trim.check(Schema.isBetweenLength(1, 80));
 
 const optionInputSchema = Schema.Struct({
     text: AnswerText,

@@ -64,6 +64,7 @@ export function createRoomClientPool(
     const persisted = loadPersistedDevRoom(options.roomId);
 
     const clientMap = new Map<string, RoomClient>();
+    const autoConnectIds = new Set<string>([browserPlayerId]);
     const browserIdentity: DevPlayerIdentity = {
         id: browserPlayerId,
         name: browserName,
@@ -89,6 +90,9 @@ export function createRoomClientPool(
             autoConnect: player.autoConnect,
         });
         clientMap.set(player.id, client);
+        if (player.autoConnect) {
+            autoConnectIds.add(player.id);
+        }
     }
 
     const initialActiveId =
@@ -149,6 +153,7 @@ export function createRoomClientPool(
             autoConnect: true,
         });
         clientMap.set(id, client);
+        autoConnectIds.add(id);
         setClientVersion((value) => value + 1);
         return client;
     };
@@ -167,6 +172,7 @@ export function createRoomClientPool(
 
         client.dispose();
         clientMap.delete(playerId);
+        autoConnectIds.delete(playerId);
         setClientVersion((value) => value + 1);
 
         if (activePlayerId() === playerId) {
@@ -179,11 +185,12 @@ export function createRoomClientPool(
             client.dispose();
         }
         clientMap.clear();
+        autoConnectIds.clear();
     };
 
     onSettled(() => {
-        for (const client of clientMap.values()) {
-            if (client.status() === "disconnected") {
+        for (const [id, client] of clientMap.entries()) {
+            if (autoConnectIds.has(id) && client.status() === "disconnected") {
                 client.connect();
             }
         }
@@ -209,6 +216,7 @@ export function createRoomClientPool(
                 if (client.identity().origin === "simulated") {
                     client.dispose();
                     clientMap.delete(client.identity().id);
+                    autoConnectIds.delete(client.identity().id);
                 }
             }
             setClientVersion((value) => value + 1);
