@@ -1,7 +1,10 @@
 import { Schema } from "effect";
 
+import { chooseRankedOption, type BotDifficulty, type BotTuning } from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
 import type { GameAdapterRegistration } from "~/game/shared/game-adapter-types";
+import type { Rng } from "~/game/shared/rng";
+import type { SixNimmtPlayerView } from "./schemas";
 import {
     advance,
     chooseRow,
@@ -13,6 +16,7 @@ import {
     removePlayer,
     rowPenalty,
     shuffledDeck,
+    bullheads,
 } from "./engine";
 import {
     numberCardSchema,
@@ -22,6 +26,77 @@ import {
 import { getPlayerView, getTableView } from "./views";
 
 const RESOLVE_STEP_DELAY_MS = 1200;
+
+function rankCardsBySafety(myHand: readonly number[], rows: readonly (readonly number[])[]): number[] {
+    const scored = myHand.map((card) => {
+        const rowIdx = destination(rows, card);
+        if (rowIdx === null) {
+            let minPenalty = Number.POSITIVE_INFINITY;
+            for (const row of rows) {
+                const penalty = rowPenalty(row);
+                if (penalty < minPenalty) {
+                    minPenalty = penalty;
+                }
+            }
+            return { card, score: 200 + (Number.isFinite(minPenalty) ? minPenalty : 0) + bullheads(card) };
+        }
+        const row = rows[rowIdx]!;
+        const gap = card - (row.at(-1) ?? 0);
+        if (row.length >= 5) {
+            return { card, score: 1000 + rowPenalty(row) + bullheads(card) };
+        }
+        return { card, score: gap + row.length * 12 };
+    });
+    scored.sort((a, b) => a.score - b.score);
+    return scored.map((entry) => entry.card);
+}
+
+function rankSafeCards(myHand: readonly number[], rows: readonly (readonly number[])[]): number[] {
+    const safe = myHand.filter((card) => {
+        const rowIdx = destination(rows, card);
+        return rowIdx !== null && rows[rowIdx]!.length < 5;
+    });
+    if (safe.length > 0) {
+        return safe.sort((a, b) => {
+            const rowA = destination(rows, a)!;
+            const rowB = destination(rows, b)!;
+            const gapA = a - (rows[rowA]!.at(-1) ?? 0);
+            const gapB = b - (rows[rowB]!.at(-1) ?? 0);
+            return gapA - gapB;
+        });
+    }
+    return [...myHand].sort((a, b) => bullheads(a) - bullheads(b));
+}
+
+function chooseSixNimmtCard(
+    view: SixNimmtPlayerView,
+    bot: { rng: Rng; difficulty: BotDifficulty; tuning: BotTuning },
+): number {
+    const { rng, difficulty, tuning } = bot;
+    if (difficulty === "easy") {
+        return rng.pick(view.myHand);
+    }
+    const ranked =
+        difficulty === "hard"
+            ? rankCardsBySafety(view.myHand, view.rows)
+            : rankSafeCards(view.myHand, view.rows);
+    return chooseRankedOption(ranked, rng, tuning);
+}
+
+function chooseSixNimmtRow(
+    view: SixNimmtPlayerView,
+    bot: { rng: Rng; difficulty: BotDifficulty; tuning: BotTuning },
+): number {
+    const { rng, difficulty, tuning } = bot;
+    if (difficulty === "easy") {
+        return rng.int(0, 3);
+    }
+    const rankedRows = view.rows
+        .map((row, index) => ({ index, penalty: rowPenalty(row) }))
+        .sort((a, b) => a.penalty - b.penalty)
+        .map((entry) => entry.index);
+    return chooseRankedOption(rankedRows, rng, tuning);
+}
 
 export const sixNimmtModule = defineGame({
     gameTypes: ["six_nimmt"],
@@ -80,31 +155,13 @@ export const sixNimmtModule = defineGame({
         state.stage.type === "resolving" ? RESOLVE_STEP_DELAY_MS : null,
     onTick: (state) => advance(state),
     botAction: (view, ctx) => {
+        const bot = { rng: ctx.rng, difficulty: ctx.difficulty, tuning: ctx.tuning };
         if (
             view.stage.type === "selecting" &&
             view.selected === null &&
             view.myHand.length > 0
         ) {
-            let bestCard: number | null = null;
-            let bestGap = Number.POSITIVE_INFINITY;
-            for (const card of view.myHand) {
-                const rowIdx = destination(view.rows, card);
-                if (rowIdx !== null) {
-                    const row = view.rows[rowIdx]!;
-                    if (row.length < 5) {
-                        const gap = card - (row.at(-1) ?? 0);
-                        if (gap < bestGap) {
-                            bestGap = gap;
-                            bestCard = card;
-                        }
-                    }
-                }
-            }
-            const card =
-                bestCard ??
-                (ctx.rng.next() < 0.7
-                    ? view.myHand[0]!
-                    : ctx.rng.pick(view.myHand));
+            const card = chooseSixNimmtCard(view, bot);
             return {
                 type: "lock",
                 data: { round: view.round, turn: view.turn, card },
@@ -115,18 +172,10 @@ export const sixNimmtModule = defineGame({
             view.stage.type === "choosing" &&
             view.stage.playerId === ctx.playerId
         ) {
-            let bestRow = 0;
-            let bestPenalty = Number.POSITIVE_INFINITY;
-            for (let i = 0; i < view.rows.length; i++) {
-                const penalty = rowPenalty(view.rows[i]!);
-                if (penalty < bestPenalty) {
-                    bestPenalty = penalty;
-                    bestRow = i;
-                }
-            }
+            const row = chooseSixNimmtRow(view, bot);
             return {
                 type: "choose_row",
-                data: { round: view.round, turn: view.turn, row: bestRow },
+                data: { round: view.round, turn: view.turn, row },
             };
         }
 

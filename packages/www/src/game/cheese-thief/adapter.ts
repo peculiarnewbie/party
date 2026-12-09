@@ -1,6 +1,12 @@
 import { Schema } from "effect";
 
+import {
+    shouldMakeMistake,
+    type BotDifficulty,
+    type BotTuning,
+} from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
+import type { Rng } from "~/game/shared/rng";
 import { emptyDataSchema } from "~/game/shared/wire-schemas";
 import {
     endGameByHost,
@@ -11,6 +17,29 @@ import {
 import { cheeseThiefStateSchema } from "./schemas";
 import { getCheeseThiefTableView } from "./table-view";
 import { getPlayerViewFromTable } from "./views";
+import type { CheeseThiefPlayerView } from "./views";
+
+function botVoteTarget(
+    view: CheeseThiefPlayerView,
+    rng: Rng,
+    difficulty: BotDifficulty,
+    tuning: BotTuning,
+): string {
+    const others = view.players.filter((player) => player.id !== view.myId);
+    const observed = new Set(view.observedPlayerIds);
+    const unobserved = others.filter((player) => !observed.has(player.id));
+    const strategic = unobserved.length > 0 ? unobserved : others;
+    if (difficulty === "easy") {
+        if (shouldMakeMistake(rng, tuning, 1.67)) {
+            return rng.pick(others).id;
+        }
+        return rng.pick(strategic).id;
+    }
+    if (shouldMakeMistake(rng, tuning)) {
+        return rng.pick(others).id;
+    }
+    return rng.pick(strategic).id;
+}
 
 const BOT_SIMULATION_ROUNDS = 3;
 
@@ -122,14 +151,16 @@ export const cheeseThiefModule = defineGame({
                     (player) => player.id !== view.myId,
                 );
                 if (others.length > 0) {
-                    const observedSet = new Set(view.observedPlayerIds);
-                    const preferred = others.filter(
-                        (player) => !observedSet.has(player.id),
-                    );
-                    const pool = preferred.length > 0 ? preferred : others;
                     return {
                         type: "cast_vote",
-                        data: { targetId: ctx.rng.pick(pool).id },
+                        data: {
+                            targetId: botVoteTarget(
+                                view,
+                                ctx.rng,
+                                ctx.difficulty,
+                                ctx.tuning,
+                            ),
+                        },
                     };
                 }
             }

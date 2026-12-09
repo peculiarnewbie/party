@@ -1,5 +1,11 @@
 import { Schema } from "effect";
 
+import {
+    chooseRankedOption,
+    shouldMakeMistake,
+    type BotDifficulty,
+    type BotTuning,
+} from "~/game/shared/bot-profile";
 import { defineGame, type DefineGameResult } from "~/game/shared/define-game";
 import type { Rng } from "~/game/shared/rng";
 import { emptyDataSchema } from "~/game/shared/wire-schemas";
@@ -103,11 +109,11 @@ function computeDesiredHolds(dice: Dice): HeldDice {
 
 function getNextHoldOrRollAction(
     view: YahtzeePlayerView,
+    desired: HeldDice,
 ):
     | { type: "toggle_hold"; data: { diceIndex: number } }
     | { type: "roll"; data: Record<string, never> }
     | null {
-    const desired = computeDesiredHolds(view.dice);
     if (desired.every(Boolean)) {
         return null;
     }
@@ -182,13 +188,184 @@ function buildBluffDice(
     }
 }
 
-function getChallengeProbability(claimedPoints: number, category: ScoringCategory): number {
-    if (category === "yahtzee" && claimedPoints >= 50) return 0.65;
-    if (claimedPoints >= 40) return 0.5;
-    if (claimedPoints >= 30) return 0.42;
-    if (claimedPoints >= 22) return 0.32;
-    if (claimedPoints >= 15) return 0.22;
-    return 0.12;
+const UPPER_FACE: Partial<Record<ScoringCategory, number>> = {
+    ones: 1,
+    twos: 2,
+    threes: 3,
+    fours: 4,
+    fives: 5,
+    sixes: 6,
+};
+
+const CATEGORY_OPPORTUNITY: Record<ScoringCategory, number> = {
+    ones: 3,
+    twos: 6,
+    threes: 9,
+    fours: 12,
+    fives: 15,
+    sixes: 18,
+    three_of_a_kind: 10,
+    four_of_a_kind: 20,
+    full_house: 25,
+    small_straight: 30,
+    large_straight: 40,
+    yahtzee: 50,
+    chance: 10,
+};
+
+function isUpperCategory(category: ScoringCategory): boolean {
+    return category in UPPER_FACE;
+}
+
+function hardCategoryValue(
+    category: ScoringCategory,
+    score: number,
+    upperTotal: number,
+): number {
+    if (score <= 0) {
+        return -CATEGORY_OPPORTUNITY[category];
+    }
+    let value = score;
+    if (isUpperCategory(category)) {
+        value +=
+            upperTotal + score >= 63 ? 35 : score * 0.25;
+    }
+    if (category === "yahtzee") {
+        value += 15;
+    }
+    return value;
+}
+
+function evaluateHoldMask(
+    dice: Dice,
+    mask: number,
+    openCategories: readonly ScoringCategory[],
+    rng: Rng,
+    samples: number,
+): number {
+    let total = 0;
+    for (let sample = 0; sample < samples; sample++) {
+        const completion: number[] = [];
+        for (let i = 0; i < 5; i++) {
+            completion.push(
+                (mask & (1 << i)) !== 0 ? dice[i]! : rng.rollDie(6),
+            );
+        }
+        let best = 0;
+        for (const category of openCategories) {
+            const score = calculateScore(
+                completion as Dice,
+                category,
+            );
+            if (score > best) {
+                best = score;
+            }
+        }
+        total += best;
+    }
+    return total / samples;
+}
+
+function chooseHardDesiredHolds(
+    dice: Dice,
+    openCategories: readonly ScoringCategory[],
+    rng: Rng,
+): HeldDice {
+    let bestMask = 31;
+    let bestValue = -Infinity;
+    for (let mask = 0; mask < 32; mask++) {
+        const heldCount = [0, 1, 2, 3, 4].filter(
+            (i) => (mask & (1 << i)) !== 0,
+        ).length;
+        const value =
+            evaluateHoldMask(dice, mask, openCategories, rng, 12) +
+            heldCount * 0.05;
+        if (value > bestValue + 1e-9) {
+            bestValue = value;
+            bestMask = mask;
+        }
+    }
+    return [0, 1, 2, 3, 4].map((i) => (bestMask & (1 << i)) !== 0) as HeldDice;
+}
+
+function getDesiredHolds(
+    view: YahtzeePlayerView,
+    difficulty: BotDifficulty,
+    tuning: BotTuning,
+    rng: Rng,
+    openCategories: readonly ScoringCategory[],
+): HeldDice {
+    if (difficulty === "hard") {
+        return chooseHardDesiredHolds(view.dice, openCategories, rng);
+    }
+    const base = computeDesiredHolds(view.dice);
+    if (difficulty === "easy") {
+        if (!shouldMakeMistake(rng, tuning, 1.5)) {
+            return base;
+        }
+        const noisy = [...base] as HeldDice;
+        const indices = rng.shuffle([0, 1, 2, 3, 4]);
+        const flips = rng.int(1, 2);
+        for (let i = 0; i < flips; i++) {
+            const index = indices[i]!;
+            noisy[index] = !noisy[index];
+        }
+        return noisy;
+    }
+    return base;
+}
+
+function getScoreThreshold(difficulty: BotDifficulty): number {
+    if (difficulty === "easy") return 10;
+    if (difficulty === "hard") return 20;
+    return 15;
+}
+
+function lyingChallengeDecision(
+    claimedPoints: number,
+    category: ScoringCategory,
+    difficulty: BotDifficulty,
+    tuning: BotTuning,
+    rng: Rng,
+): boolean {
+    let suspicion: number;
+    if (category === "yahtzee") {
+        suspicion = claimedPoints >= 50 ? 0.8 : 0.4;
+    } else if (category === "large_straight") {
+        suspicion = claimedPoints >= 40 ? 0.7 : 0.45;
+    } else if (category === "small_straight") {
+        suspicion = claimedPoints >= 30 ? 0.55 : 0.3;
+    } else if (category === "full_house") {
+        suspicion = claimedPoints >= 25 ? 0.5 : 0.3;
+    } else if (category === "four_of_a_kind") {
+        suspicion = claimedPoints >= 20 ? 0.5 : 0.3;
+    } else if (category in UPPER_FACE) {
+        const face = UPPER_FACE[category]!;
+        suspicion =
+            claimedPoints >= face * 3 ? 0.55 : claimedPoints > 0 ? 0.3 : 0.15;
+    } else if (category === "three_of_a_kind") {
+        suspicion = claimedPoints >= 20 ? 0.5 : 0.3;
+    } else {
+        suspicion = Math.min(0.6, claimedPoints / 50);
+    }
+
+    let probability: number;
+    if (difficulty === "easy") {
+        probability = 0.35 + (suspicion - 0.5) * 0.2;
+    } else if (difficulty === "hard") {
+        probability =
+            suspicion <= 0.5
+                ? suspicion * 0.6
+                : 0.5 + (suspicion - 0.5) * 1.6;
+    } else {
+        probability = suspicion;
+    }
+    probability =
+        probability * (1 - tuning.mistakeRate) +
+        0.5 * tuning.mistakeRate;
+    if (probability < 0) probability = 0;
+    if (probability > 1) probability = 1;
+    return rng.next() < probability;
 }
 
 export const yahtzeeModule = defineGame({
@@ -304,6 +481,9 @@ export const yahtzeeModule = defineGame({
             return null;
         }
 
+        const { difficulty, tuning, rng } = ctx;
+        const threshold = getScoreThreshold(difficulty);
+
         if (view.mode === "lying") {
             if (
                 view.phase === "awaiting_response" &&
@@ -311,11 +491,14 @@ export const yahtzeeModule = defineGame({
                 view.canChallengeClaim &&
                 view.pendingClaim
             ) {
-                const prob = getChallengeProbability(
+                const challenge = lyingChallengeDecision(
                     view.pendingClaim.claimedPoints,
                     view.pendingClaim.category,
+                    difficulty,
+                    tuning,
+                    rng,
                 );
-                return ctx.rng.next() < prob
+                return challenge
                     ? { type: "challenge_claim", data: {} }
                     : { type: "accept_claim", data: {} };
             }
@@ -340,37 +523,86 @@ export const yahtzeeModule = defineGame({
                 return null;
             }
 
-            let bestCategory = openCategories[0];
-            let bestScore = calculateScore(view.dice, bestCategory);
-            for (let i = 1; i < openCategories.length; i++) {
-                const cat = openCategories[i];
-                const score = calculateScore(view.dice, cat);
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestCategory = cat;
-                }
-            }
+            const scored = openCategories.map((cat) => ({
+                cat,
+                score: calculateScore(view.dice, cat),
+            }));
+            const bestScore = Math.max(...scored.map((entry) => entry.score));
+            const honestCategory = chooseRankedOption(
+                [...scored]
+                    .sort((a, b) => b.score - a.score)
+                    .map((entry) => entry.cat),
+                rng,
+                tuning,
+            );
 
-            if (view.rollsLeft > 0 && bestScore < 15) {
-                const rollStep = getNextHoldOrRollAction(view);
+            if (view.rollsLeft > 0 && bestScore < threshold) {
+                const desired = getDesiredHolds(
+                    view,
+                    difficulty,
+                    tuning,
+                    rng,
+                    openCategories,
+                );
+                const rollStep = getNextHoldOrRollAction(view, desired);
                 if (rollStep) {
                     return rollStep;
                 }
             }
 
-            const isHonest = ctx.rng.next() < 0.65;
-            if (isHonest) {
+            const bluffProbability = Math.min(
+                0.9,
+                tuning.bluffRate * (bestScore < 15 ? 1.25 : 0.5),
+            );
+            if (rng.next() >= bluffProbability) {
                 return {
                     type: "claim",
                     data: {
-                        category: bestCategory,
+                        category: honestCategory,
                         claimedDice: [...view.dice] as RolledDice,
                     },
                 };
             }
 
-            const bluffCategory = ctx.rng.pick(openCategories);
-            const bluffDice = buildBluffDice(bluffCategory, view.dice, ctx.rng);
+            let bluffCategory: ScoringCategory;
+            let bluffDice: RolledDice;
+            if (difficulty === "easy") {
+                bluffCategory = rng.pick(openCategories);
+                bluffDice = buildBluffDice(bluffCategory, view.dice, rng);
+            } else {
+                const bluffOptions = openCategories.map((cat) => {
+                    const diceForCat = buildBluffDice(cat, view.dice, rng);
+                    return {
+                        cat,
+                        diceForCat,
+                        points: calculateScore(diceForCat, cat),
+                    };
+                });
+                const rankedBluffs = [...bluffOptions].sort(
+                    (a, b) => b.points - a.points,
+                );
+                let chosen = rankedBluffs[0]!;
+                if (difficulty === "medium") {
+                    const picked =
+                        rankedBluffs.length > 1 &&
+                        shouldMakeMistake(rng, tuning)
+                            ? rankedBluffs[rng.int(1, rankedBluffs.length - 1)]!
+                            : rankedBluffs[0]!;
+                    chosen = picked;
+                } else {
+                    const ambitious = rankedBluffs.filter(
+                        (option) =>
+                            option.points >=
+                            Math.max(
+                                0,
+                                rankedBluffs[0]!.points * tuning.aggression,
+                            ),
+                    );
+                    chosen = chooseRankedOption(ambitious, rng, tuning);
+                }
+                bluffCategory = chosen.cat;
+                bluffDice = chosen.diceForCat;
+            }
             return {
                 type: "claim",
                 data: {
@@ -400,17 +632,39 @@ export const yahtzeeModule = defineGame({
             return null;
         }
 
-        let [bestCategory, bestScore] = openEntries[0];
-        for (let i = 1; i < openEntries.length; i++) {
-            const [cat, score] = openEntries[i];
-            if (score > bestScore) {
-                bestCategory = cat;
-                bestScore = score;
-            }
+        const bestScore = Math.max(...openEntries.map(([, score]) => score));
+        const me = view.players.find((p) => p.id === view.myId);
+        const upperTotal = me?.upperTotal ?? 0;
+        let rankedCategories: ScoringCategory[];
+        if (difficulty === "hard") {
+            rankedCategories = openEntries
+                .map(([cat, score]) => ({
+                    cat,
+                    value: hardCategoryValue(cat, score, upperTotal),
+                    score,
+                }))
+                .sort((a, b) => b.value - a.value || b.score - a.score)
+                .map((entry) => entry.cat);
+        } else {
+            rankedCategories = [...openEntries]
+                .sort((a, b) => b[1] - a[1])
+                .map(([cat]) => cat);
         }
+        const chosenCategory = chooseRankedOption(
+            rankedCategories,
+            rng,
+            tuning,
+        );
 
-        if (view.rollsLeft > 0 && bestScore < 15) {
-            const rollStep = getNextHoldOrRollAction(view);
+        if (view.rollsLeft > 0 && bestScore < threshold) {
+            const desired = getDesiredHolds(
+                view,
+                difficulty,
+                tuning,
+                rng,
+                openEntries.map(([cat]) => cat),
+            );
+            const rollStep = getNextHoldOrRollAction(view, desired);
             if (rollStep) {
                 return rollStep;
             }
@@ -418,7 +672,7 @@ export const yahtzeeModule = defineGame({
 
         return {
             type: "score",
-            data: { category: bestCategory },
+            data: { category: chosenCategory },
         };
     },
 });

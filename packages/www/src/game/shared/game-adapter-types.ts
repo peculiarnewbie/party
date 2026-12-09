@@ -1,4 +1,5 @@
 import type { Effect } from "effect";
+import type { BotDifficulty } from "./bot-profile";
 
 type BroadcastFn = (msg: string) => void;
 type SendToFn = (playerId: string, msg: string) => void;
@@ -17,7 +18,12 @@ export interface GameAdapter<TMessage = unknown> {
     ): void;
     sendStateToPlayer(playerId: string, sendTo: SendToFn): void;
     initGame(
-        players: { id: string; name: string; isBot?: boolean }[],
+        players: {
+            id: string;
+            name: string;
+            isBot?: boolean;
+            botDifficulty?: BotDifficulty;
+        }[],
         hostId: string | null,
         broadcast: BroadcastFn,
         sendTo: SendToFn,
@@ -53,6 +59,7 @@ export interface GameAdapterContext {
         onElapsed: (broadcast: BroadcastFn, sendTo: SendToFn) => void,
     ) => () => void;
     getBotPlayerIds?: () => readonly string[];
+    getBotDifficulty?: (playerId: string) => BotDifficulty | undefined;
     isPlayerConnected?: (playerId: string) => boolean;
     scheduleBotTimer?: (
         delayMs: number,

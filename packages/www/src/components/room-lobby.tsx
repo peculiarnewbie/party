@@ -3,8 +3,12 @@ import type { PartyLayout } from "./party-layout-controls";
 import { Show, For, createSignal, createEffect } from "solid-js";
 import type { Component } from "solid-js";
 import {
+    BOT_DIFFICULTY_LABELS,
+    DEFAULT_BOT_DIFFICULTY,
     GAME_RULES,
     getGameStartValidation,
+    nextBotDifficulty,
+    type BotDifficulty,
     type GameType,
     type Player,
     type RoomRecovery,
@@ -29,6 +33,7 @@ export const RoomLobby: Component<{
     onSelectGame: (gameType: GameType) => void;
     onAddBot?: () => void;
     onRemoveBot?: (botId: string) => void;
+    onSetBotDifficulty?: (botId: string, difficulty: BotDifficulty) => void;
 }> = (props) => {
     const [isEditing, setIsEditing] = createSignal(false);
     let inputRef: HTMLInputElement | undefined;
@@ -316,6 +321,47 @@ export const RoomLobby: Component<{
                                         <span class="font-bebas text-[.68rem] tracking-[.16em] px-1.5 py-0.5 border border-[#1a1a1a] bg-[#ddd5c4] text-[#5a5040]">
                                             BOT
                                         </span>
+                                        <Show
+                                            when={
+                                                props.isHost &&
+                                                props.onSetBotDifficulty
+                                            }
+                                            fallback={
+                                                <span
+                                                    data-testid={`room-bot-difficulty-${p.id}`}
+                                                    class="font-bebas text-[.68rem] tracking-[.16em] px-1.5 py-0.5 border border-[#1a1a1a] bg-[#f7f2de] text-[#1a3a6e]"
+                                                >
+                                                    {
+                                                        BOT_DIFFICULTY_LABELS[
+                                                            p.botDifficulty ??
+                                                                DEFAULT_BOT_DIFFICULTY
+                                                        ]
+                                                    }
+                                                </span>
+                                            }
+                                        >
+                                            <button
+                                                type="button"
+                                                data-testid={`room-bot-difficulty-${p.id}`}
+                                                onClick={() =>
+                                                    props.onSetBotDifficulty?.(
+                                                        p.id,
+                                                        nextBotDifficulty(
+                                                            p.botDifficulty,
+                                                        ),
+                                                    )
+                                                }
+                                                class="font-bebas text-[.68rem] tracking-[.16em] px-2 py-0.5 border border-[#1a1a1a] bg-[#f7f2de] text-[#1a3a6e] cursor-pointer transition-colors duration-[120ms] hover:bg-[#1a3a6e] hover:text-[#f7f2de]"
+                                                title="Cycle bot difficulty"
+                                            >
+                                                {
+                                                    BOT_DIFFICULTY_LABELS[
+                                                        p.botDifficulty ??
+                                                            DEFAULT_BOT_DIFFICULTY
+                                                    ]
+                                                }
+                                            </button>
+                                        </Show>
                                     </Show>
                                     <Show
                                         when={

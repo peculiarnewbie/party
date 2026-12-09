@@ -1,7 +1,12 @@
 import { Schema } from "effect";
 
+import {
+    chooseRankedOption,
+    type BotTuning,
+} from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
 import type { GameAdapterRegistration } from "~/game/shared/game-adapter-types";
+import type { Rng } from "~/game/shared/rng";
 import { emptyDataSchema } from "~/game/shared/wire-schemas";
 import {
     checkRoundComplete,
@@ -20,10 +25,69 @@ import {
     rpsChoiceSchema,
     rpsChoices,
     rpsStateSchema,
+    type RpsChoice,
     type RpsGameOverPayload,
     type RpsResult,
 } from "./schemas";
 import { getPlayerView } from "./views";
+import type { RpsPlayerView } from "./views";
+
+const COUNTER: Record<RpsChoice, RpsChoice> = {
+    rock: "paper",
+    paper: "scissors",
+    scissors: "rock",
+};
+
+function hashId(id: string): number {
+    let sum = 0;
+    for (let i = 0; i < id.length; i++) sum += id.charCodeAt(i);
+    return sum;
+}
+
+function botThrow(
+    view: RpsPlayerView,
+    rng: Rng,
+    difficulty: string,
+    tuning: BotTuning,
+): RpsChoice {
+    const throws = view.myMatch?.throws ?? [];
+    const isP1 = view.myMatch?.player1.id === view.myId;
+    const lastOwn = throws.length
+        ? (isP1
+              ? throws[throws.length - 1].player1Choice
+              : throws[throws.length - 1].player2Choice)
+        : null;
+    const lastOpp = throws.length
+        ? (isP1
+              ? throws[throws.length - 1].player2Choice
+              : throws[throws.length - 1].player1Choice)
+        : null;
+    if (difficulty === "easy") {
+        const favoured = rpsChoices[hashId(view.myId) % rpsChoices.length];
+        if (lastOwn !== null && rng.next() < 0.55) return lastOwn;
+        if (rng.next() < 0.65) return favoured;
+        return rng.pick(rpsChoices);
+    }
+    if (difficulty === "medium") {
+        if (lastOpp !== null && rng.next() < 0.45) {
+            return COUNTER[lastOpp];
+        }
+        if (lastOwn !== null && rng.next() < 0.2) return lastOwn;
+        return rng.pick(rpsChoices);
+    }
+    if (throws.length === 0) return rng.pick(rpsChoices);
+    const counts = new Map<string, number>();
+    for (const item of throws) {
+        const opp = isP1 ? item.player2Choice : item.player1Choice;
+        counts.set(opp, (counts.get(opp) ?? 0) + 1);
+    }
+    const sorted = [...rpsChoices].sort((a, b) => {
+        const diff = (counts.get(b) ?? 0) - (counts.get(a) ?? 0);
+        return diff !== 0 ? diff : rpsChoices.indexOf(a) - rpsChoices.indexOf(b);
+    });
+    const ranked = sorted.map((choice) => COUNTER[choice]);
+    return chooseRankedOption(ranked, rng, tuning);
+}
 
 export const rpsModule = defineGame({
     gameTypes: ["rps"],
@@ -247,7 +311,7 @@ export const rpsModule = defineGame({
         if (view.needsToThrow) {
             return {
                 type: "throw",
-                data: { choice: ctx.rng.pick(rpsChoices) },
+                data: { choice: botThrow(view, ctx.rng, ctx.difficulty, ctx.tuning) },
             };
         }
         if (view.phase === "round_results" && ctx.isHost) {

@@ -14,6 +14,7 @@ import { Dynamic } from "@solidjs/web";
 import { RoomRecoveryPanel } from "~/components/room-recovery";
 import { RoomLobby } from "~/components/room-lobby";
 import type {
+    BotDifficulty,
     GameParticipantStatus,
     GameType,
     MessageType,
@@ -217,6 +218,8 @@ function PlayerRoom(props: { roomId: string }) {
     const addBot = () => send("add_bot", undefined, {});
     const removeBot = (botId: string) =>
         send("remove_bot", undefined, { botId });
+    const setBotDifficulty = (botId: string, difficulty: BotDifficulty) =>
+        send("set_bot_difficulty", undefined, { botId, difficulty });
     const startGame = () => send("start");
     const endGame = () => send("end");
     const returnToLobby = () => send("return_to_lobby");
@@ -316,6 +319,7 @@ function PlayerRoom(props: { roomId: string }) {
                             onSelectGame={selectGame}
                             onAddBot={addBot}
                             onRemoveBot={removeBot}
+                            onSetBotDifficulty={setBotDifficulty}
                             onStart={startGame}
                         />
                     </Match>
@@ -347,6 +351,7 @@ function PlayerRoom(props: { roomId: string }) {
                             onSelectGame={selectGame}
                             onAddBot={addBot}
                             onRemoveBot={removeBot}
+                            onSetBotDifficulty={setBotDifficulty}
                             onStart={startGame}
                         />
                     </Match>

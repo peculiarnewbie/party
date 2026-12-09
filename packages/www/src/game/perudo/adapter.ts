@@ -1,5 +1,11 @@
 import { Schema } from "effect";
 
+import {
+    chooseRankedOption,
+    shouldMakeMistake,
+    type BotDifficulty,
+    type BotTuning,
+} from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
 import type { Rng } from "~/game/shared/rng";
 import { emptyDataSchema, positiveIntSchema } from "~/game/shared/wire-schemas";
@@ -46,13 +52,222 @@ function estimateTotalForFace(
     return myMatches + unknownDice * matchProbability;
 }
 
-function choosePerudoBotAction(
+function logGammaTable(n: number): number[] {
+    const table = [1];
+    for (let i = 1; i <= n; i++) {
+        table.push(table[i - 1]! * i);
+    }
+    return table;
+}
+
+function binomialNoLessThan(
+    n: number,
+    p: number,
+    k: number,
+): number {
+    if (k <= 0) return 1;
+    if (k > n) return 0;
+    const factorials = logGammaTable(n);
+    let probability = 0;
+    for (let i = k; i <= n; i++) {
+        const combinations =
+            factorials[n]! / (factorials[i]! * factorials[n - i]!);
+        probability +=
+            combinations * Math.pow(p, i) * Math.pow(1 - p, n - i);
+    }
+    return probability;
+}
+
+function matchProbability(
+    faceValue: FaceValue,
+    palificoRound: boolean,
+): number {
+    return !palificoRound && faceValue !== 1 ? 1 / 3 : 1 / 6;
+}
+
+function hardProbabilityOfBid(
+    myDice: readonly FaceValue[],
+    totalDiceInPlay: number,
+    quantity: number,
+    faceValue: FaceValue,
+    palificoRound: boolean,
+): number {
+    const myMatches = countMatchingDice(myDice, faceValue, palificoRound);
+    const unknownDice = Math.max(0, totalDiceInPlay - myDice.length);
+    return binomialNoLessThan(
+        unknownDice,
+        matchProbability(faceValue, palificoRound),
+        quantity - myMatches,
+    );
+}
+
+function validBidsFor(
+    currentBid: PerudoPlayerView["currentBid"],
+    totalDiceInPlay: number,
+): { quantity: number; faceValue: FaceValue }[] {
+    const bids: { quantity: number; faceValue: FaceValue }[] = [];
+    if (currentBid === null) {
+        for (const faceValue of FACES) {
+            for (let quantity = 1; quantity <= totalDiceInPlay; quantity++) {
+                bids.push({ quantity, faceValue });
+            }
+        }
+        return bids;
+    }
+    for (const faceValue of FACES) {
+        const minQuantity =
+            faceValue > currentBid.faceValue
+                ? currentBid.quantity
+                : currentBid.quantity + 1;
+        for (let quantity = minQuantity; quantity <= totalDiceInPlay; quantity++) {
+            bids.push({ quantity, faceValue });
+        }
+    }
+    return bids;
+}
+
+function chooseEasyPerudoAction(
     view: PerudoPlayerView,
     rng: Rng,
 ):
     | { type: "bid"; data: { quantity: number; faceValue: FaceValue } }
     | { type: "challenge"; data: Record<string, never> }
     | null {
+    if (!view.canBid) {
+        return null;
+    }
+    if (view.currentBid !== null && rng.next() < 0.3) {
+        return { type: "challenge", data: {} };
+    }
+    const validBids = validBidsFor(view.currentBid, view.totalDiceInPlay);
+    if (validBids.length === 0) {
+        return view.currentBid !== null
+            ? { type: "challenge", data: {} }
+            : null;
+    }
+    const pick = rng.pick(validBids);
+    return {
+        type: "bid",
+        data: { quantity: pick.quantity, faceValue: pick.faceValue },
+    };
+}
+
+function chooseHardPerudoAction(
+    view: PerudoPlayerView,
+    rng: Rng,
+    tuning: BotTuning,
+):
+    | { type: "bid"; data: { quantity: number; faceValue: FaceValue } }
+    | { type: "challenge"; data: Record<string, never> }
+    | null {
+    if (!view.canBid) {
+        return null;
+    }
+    const me = view.players.find((player) => player.id === view.myId);
+    const myDice: readonly FaceValue[] = me?.dice ?? [];
+    const currentBid = view.currentBid;
+    const raiseThreshold = 0.65 - tuning.aggression * 0.3;
+
+    if (currentBid !== null) {
+        const currentProbability = hardProbabilityOfBid(
+            myDice,
+            view.totalDiceInPlay,
+            currentBid.quantity,
+            currentBid.faceValue,
+            view.palificoRound,
+        );
+        const challengeThreshold = 0.25;
+        if (
+            currentProbability < challengeThreshold ||
+            (currentProbability < 0.35 && rng.next() < tuning.aggression * 0.5)
+        ) {
+            return { type: "challenge", data: {} };
+        }
+        const candidates = validBidsFor(currentBid, view.totalDiceInPlay).map(
+            (bid) => ({
+                ...bid,
+                probability: hardProbabilityOfBid(
+                    myDice,
+                    view.totalDiceInPlay,
+                    bid.quantity,
+                    bid.faceValue,
+                    view.palificoRound,
+                ),
+            }),
+        );
+        if (candidates.length === 0) {
+            return { type: "challenge", data: {} };
+        }
+        const safe = candidates.filter(
+            (candidate) => candidate.probability >= raiseThreshold,
+        );
+        let chosen: { quantity: number; faceValue: FaceValue; probability: number };
+        if (safe.length > 0) {
+            safe.sort(
+                (a, b) =>
+                    b.quantity - a.quantity || b.probability - a.probability,
+            );
+            chosen = safe[0]!;
+        } else {
+            candidates.sort(
+                (a, b) =>
+                    b.probability - a.probability || b.quantity - a.quantity,
+            );
+            chosen = candidates[0]!;
+            if (chosen.probability < 0.2 && !shouldMakeMistake(rng, tuning)) {
+                return { type: "challenge", data: {} };
+            }
+        }
+        return {
+            type: "bid",
+            data: { quantity: chosen.quantity, faceValue: chosen.faceValue },
+        };
+    }
+
+    const faceOptions = FACES.map((faceValue) => {
+        let bestQuantity = 1;
+        for (let quantity = 1; quantity <= view.totalDiceInPlay; quantity++) {
+            const probability = hardProbabilityOfBid(
+                myDice,
+                view.totalDiceInPlay,
+                quantity,
+                faceValue,
+                view.palificoRound,
+            );
+            if (probability >= raiseThreshold) {
+                bestQuantity = quantity;
+            }
+        }
+        return { faceValue, quantity: bestQuantity };
+    });
+    faceOptions.sort(
+        (a, b) => b.quantity - a.quantity || a.faceValue - b.faceValue,
+    );
+    const chosenFace = chooseRankedOption(faceOptions, rng, tuning);
+    return {
+        type: "bid",
+        data: {
+            quantity: Math.max(1, chosenFace.quantity),
+            faceValue: chosenFace.faceValue,
+        },
+    };
+}
+
+function choosePerudoBotAction(
+    view: PerudoPlayerView,
+    rng: Rng,
+    difficulty: BotDifficulty,
+    tuning: BotTuning,
+):
+    | { type: "bid"; data: { quantity: number; faceValue: FaceValue } }
+    | { type: "challenge"; data: Record<string, never> }
+    | null {
+    if (difficulty === "easy") {
+        return chooseEasyPerudoAction(view, rng);
+    }
+    if (difficulty === "hard") {
+        return chooseHardPerudoAction(view, rng, tuning);
+    }
     if (!view.canBid) {
         return null;
     }
@@ -247,7 +462,8 @@ export const perudoModule = defineGame({
                     : undefined,
         };
     },
-    botAction: (view, ctx) => choosePerudoBotAction(view, ctx.rng),
+    botAction: (view, ctx) =>
+        choosePerudoBotAction(view, ctx.rng, ctx.difficulty, ctx.tuning),
 });
 
 export const perudoRegistration = {

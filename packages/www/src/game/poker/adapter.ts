@@ -1,4 +1,5 @@
 import type { Card } from "~/assets/card-deck/types";
+import { shouldMakeMistake, type BotDifficulty, type BotTuning } from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
 import type { Rng } from "~/game/shared/rng";
 import {
@@ -137,12 +138,13 @@ function choosePokerBotAction(
     view: PokerPlayerView,
     playerId: string,
     gameType: string,
-    rng: Rng,
+    bot: { rng: Rng; difficulty: BotDifficulty; tuning: BotTuning },
 ): { type: "act"; data: PokerAction } | null {
     if (view.actingPlayerId !== playerId || view.legalActions.length === 0) {
         return null;
     }
 
+    const { rng, difficulty, tuning } = bot;
     const legal = new Set(view.legalActions);
     const me = view.players.find((player) => player.id === playerId);
     const committed = me?.committedThisStreet ?? 0;
@@ -155,7 +157,19 @@ function choosePokerBotAction(
         (view.myHoleCards.length === 0 && view.myHoleCardCount > 0);
 
     const baseStrength = estimateBotStrength(view, playerId, isBackwards);
-    const effective = clamp(baseStrength + (rng.next() - 0.5) * 0.16, 0.05, 0.99);
+    const noiseHalf = difficulty === "easy" ? 0.3 : difficulty === "medium" ? 0.18 : 0.08;
+    const effective = clamp(baseStrength + (rng.next() - 0.5) * 2 * noiseHalf, 0.03, 0.99);
+
+    const bluffProb =
+        difficulty === "easy"
+            ? tuning.bluffRate * 0.25
+            : difficulty === "medium"
+              ? tuning.bluffRate * 0.35
+              : tuning.bluffRate * 0.5;
+    const valueThreshold = difficulty === "easy" ? 0.85 : difficulty === "medium" ? 0.66 : 0.56;
+    const callMargin = difficulty === "easy" ? -0.18 : difficulty === "medium" ? -0.03 : 0.02;
+    const allInProb =
+        difficulty === "easy" ? 0.08 : difficulty === "medium" ? 0.25 : tuning.aggression * 0.5;
 
     const makeBet = (desired: number): PokerAction | null => {
         if (committed > 0 || !legal.has("bet") || view.minBetOrRaise === null) {
@@ -189,48 +203,83 @@ function choosePokerBotAction(
         };
     };
 
+    const mistakeAction = (): PokerAction | null => {
+        if (!shouldMakeMistake(rng, tuning, 0.6)) {
+            return null;
+        }
+        const pool = view.legalActions.filter(
+            (type) => type !== "all_in" || effective >= 0.75,
+        );
+        if (pool.length <= 1) {
+            return null;
+        }
+        const type = rng.pick(pool);
+        if (type === "bet") {
+            return makeBet(view.minBetOrRaise ?? POKER_BIG_BLIND);
+        }
+        if (type === "raise") {
+            return makeRaise(view.minBetOrRaise ?? POKER_BIG_BLIND);
+        }
+        return { type };
+    };
+
     if (legal.has("check")) {
-        if (effective >= 0.9 && rng.next() < 0.25 && legal.has("all_in")) {
+        if (effective >= 0.9 && legal.has("all_in") && rng.next() < allInProb) {
             return { type: "act", data: { type: "all_in" } };
         }
-        if (effective >= 0.62) {
-            const desired = Math.round(
-                Math.max(POKER_BIG_BLIND, pot * (0.4 + effective * 0.4)),
-            );
-            const aggressive =
-                committed === 0 ? makeBet(desired) : makeRaise(desired);
+        if (effective >= valueThreshold) {
+            const potFraction =
+                difficulty === "easy" ? 0.35 : difficulty === "medium" ? 0.5 : 0.5 + effective * 0.25;
+            const desired = Math.round(Math.max(POKER_BIG_BLIND, pot * potFraction));
+            const aggressive = committed === 0 ? makeBet(desired) : makeRaise(desired);
             if (aggressive) {
                 return { type: "act", data: aggressive };
             }
-        } else if (effective >= 0.44 && rng.next() < 0.35) {
+        } else if (effective < 0.42 && rng.next() < bluffProb) {
             const desired = view.minBetOrRaise ?? POKER_BIG_BLIND;
-            const aggressive =
-                committed === 0 ? makeBet(desired) : makeRaise(desired);
-            if (aggressive) {
-                return { type: "act", data: aggressive };
+            const bluff = committed === 0 ? makeBet(desired) : makeRaise(desired);
+            if (bluff) {
+                return { type: "act", data: bluff };
             }
+        } else if (effective >= 0.55 && difficulty !== "easy" && rng.next() < tuning.aggression * 0.5) {
+            const desired = view.minBetOrRaise ?? POKER_BIG_BLIND;
+            const probe = committed === 0 ? makeBet(desired) : makeRaise(desired);
+            if (probe) {
+                return { type: "act", data: probe };
+            }
+        }
+        const mistake = mistakeAction();
+        if (mistake) {
+            return { type: "act", data: mistake };
         }
         return { type: "act", data: { type: "check" } };
     }
 
     if (legal.has("call")) {
-        if (effective >= 0.92 && rng.next() < 0.3 && legal.has("all_in")) {
+        if (effective >= 0.92 && legal.has("all_in") && rng.next() < allInProb) {
             return { type: "act", data: { type: "all_in" } };
         }
-        if (effective >= 0.78 && rng.next() < 0.65) {
+        if (effective >= valueThreshold && rng.next() < (difficulty === "easy" ? 0.3 : difficulty === "medium" ? 0.65 : 0.85)) {
             const minInc = view.minBetOrRaise ?? callAmount + POKER_BIG_BLIND;
-            const raise = makeRaise(
-                Math.round(Math.max(minInc, callAmount + pot * 0.5)),
-            );
+            const raiseFrac = difficulty === "easy" ? 0.3 : 0.5;
+            const raise = makeRaise(Math.round(Math.max(minInc, callAmount + pot * raiseFrac)));
             if (raise) {
                 return { type: "act", data: raise };
             }
         }
         if (
-            effective >= potOdds + 0.1 ||
-            (callAmount <= POKER_BIG_BLIND && effective >= 0.3)
+            effective >= potOdds + callMargin ||
+            (difficulty === "easy" && callAmount <= POKER_BIG_BLIND * 2 && effective >= 0.2)
         ) {
+            const mistake = mistakeAction();
+            if (mistake && mistake.type !== "call") {
+                return { type: "act", data: mistake };
+            }
             return { type: "act", data: { type: "call" } };
+        }
+        const mistake = mistakeAction();
+        if (mistake && (mistake.type === "call" || mistake.type === "check")) {
+            return { type: "act", data: mistake };
         }
         if (legal.has("fold")) {
             return { type: "act", data: { type: "fold" } };
@@ -340,7 +389,11 @@ export const pokerModule = defineGame({
         },
     },
     botAction: (view, ctx) =>
-        choosePokerBotAction(view, ctx.playerId, ctx.gameType, ctx.rng),
+        choosePokerBotAction(view, ctx.playerId, ctx.gameType, {
+            rng: ctx.rng,
+            difficulty: ctx.difficulty,
+            tuning: ctx.tuning,
+        }),
 });
 
 export const pokerRegistration = {

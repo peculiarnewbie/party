@@ -14,6 +14,12 @@ import type {
     GameAdapterContext,
     SendToFn,
 } from "./game-adapter-types";
+import {
+    resolveBotProfile,
+    type BotDifficulty,
+    type BotProfile,
+    type BotTuning,
+} from "./bot-profile";
 import { createRng, createSeededRng, type Rng } from "./rng";
 
 export type ActionMap = Record<string, Schema.Top>;
@@ -45,6 +51,8 @@ export interface DefineGamePlayerInput {
     id: string;
     name: string;
     isBot?: boolean;
+    botDifficulty?: BotDifficulty;
+    botTuning?: Partial<BotTuning>;
 }
 
 export interface DefineGameContext {
@@ -70,6 +78,8 @@ export interface DefineGameBotContext {
     gameType: GameType;
     isHost: boolean;
     rng: Rng;
+    difficulty: BotDifficulty;
+    tuning: BotTuning;
 }
 
 export interface DefineGameCapabilities<
@@ -308,6 +318,15 @@ export function defineGame<
         let cancelTickTimer: (() => void) | null = null;
         let cancelBotTimer: (() => void) | null = null;
         let knownBotIds: string[] = [];
+        let knownBotProfiles = new Map<string, BotProfile>();
+
+        const getBotProfile = (botId: string): BotProfile => {
+            const liveDifficulty = adapterCtx?.getBotDifficulty?.(botId);
+            if (liveDifficulty !== undefined) {
+                return resolveBotProfile(liveDifficulty);
+            }
+            return knownBotProfiles.get(botId) ?? resolveBotProfile();
+        };
 
         const getHostId = () => adapterCtx?.getHostPlayerId() ?? null;
 
@@ -354,7 +373,11 @@ export function defineGame<
 
         const findNextBotAction = (
             state: TState,
-        ): { botId: string; action: ActionUnion<TActions> } | null => {
+        ): {
+            botId: string;
+            action: ActionUnion<TActions>;
+            profile: BotProfile;
+        } | null => {
             if (!spec.botAction) {
                 return null;
             }
@@ -373,6 +396,7 @@ export function defineGame<
             const pub = computePublicView(state, resolvedGameType);
             const hostId = getHostId();
             for (const botId of activeBots) {
+                const profile = getBotProfile(botId);
                 const view = spec.playerView(state, botId, pub, {
                     gameType: resolvedGameType,
                     isHost: hostId === botId,
@@ -382,9 +406,11 @@ export function defineGame<
                     gameType: resolvedGameType,
                     isHost: hostId === botId,
                     rng,
+                    difficulty: profile.difficulty,
+                    tuning: profile.tuning,
                 });
                 if (action !== null) {
-                    return { botId, action };
+                    return { botId, action, profile };
                 }
             }
             return null;
@@ -431,14 +457,18 @@ export function defineGame<
             cancelBotTimer?.();
             cancelBotTimer = null;
 
-            if (!findNextBotAction(state)) {
+            const pending = findNextBotAction(state);
+            if (!pending) {
                 return;
             }
 
-            const delayMs =
+            const baseDelayMs =
                 typeof spec.botThinkDelayMs === "function"
                     ? spec.botThinkDelayMs(rng)
                     : (spec.botThinkDelayMs ?? DEFAULT_BOT_THINK_DELAY_MS);
+            const delayMs = Math.round(
+                baseDelayMs * pending.profile.tuning.thinkDelayScale,
+            );
 
             cancelBotTimer = adapterCtx.scheduleBotTimer(
                 Math.max(0, delayMs),
@@ -591,6 +621,14 @@ export function defineGame<
                 knownBotIds = players
                     .filter((player) => player.isBot === true)
                     .map((player) => player.id);
+                knownBotProfiles = new Map(
+                    players
+                        .filter((player) => player.isBot === true)
+                        .map((player) => [
+                            player.id,
+                            resolveBotProfile(player.botDifficulty),
+                        ]),
+                );
                 const initial = spec.init(players, {
                     gameType: resolvedGameType,
                     hostId,
@@ -782,6 +820,13 @@ export function simulateBotGame<
             ? spec.getPlayerIds(current)
             : defaultGetPlayerIds(current);
 
+    const botProfiles = new Map<string, BotProfile>(
+        players.map((player) => [
+            player.id,
+            resolveBotProfile(player.botDifficulty, player.botTuning),
+        ]),
+    );
+
     while (steps < maxSteps) {
         let progressed = false;
 
@@ -791,6 +836,7 @@ export function simulateBotGame<
                 : (undefined as TPublicView);
 
             for (const playerId of getPlayerIds(state)) {
+                const profile = botProfiles.get(playerId) ?? resolveBotProfile();
                 const view = spec.playerView(state, playerId, pub, {
                     gameType,
                     isHost: hostId === playerId,
@@ -800,6 +846,8 @@ export function simulateBotGame<
                     gameType,
                     isHost: hostId === playerId,
                     rng,
+                    difficulty: profile.difficulty,
+                    tuning: profile.tuning,
                 });
                 if (action !== null) {
                     const result = spec.reduce(state, action, {

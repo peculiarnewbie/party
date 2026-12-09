@@ -1,5 +1,10 @@
 import { Schema } from "effect";
 
+import {
+    chooseRankedOption,
+    type BotDifficulty,
+    type BotTuning,
+} from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
 import {
     emptyDataSchema,
@@ -130,59 +135,155 @@ export const skullModule = defineGame({
         if (view.phase === "game_over") {
             return null;
         }
+        const { difficulty, tuning, rng } = ctx;
+        const ownFlowers = view.myMat.filter(
+            (disc) => disc === "flower",
+        ).length;
+        const hasOwnSkullOnMat = view.myMat.includes("skull");
+        const safeEstimate = (): number => {
+            let safe = ownFlowers;
+            for (const player of view.players) {
+                if (player.id === view.myId) continue;
+                const denom = player.matCount + player.handCount;
+                const skullOnMatProbability = denom > 0 ? player.matCount / denom : 0;
+                safe += Math.max(0, player.matCount - skullOnMatProbability);
+            }
+            return Math.floor(safe);
+        };
+        const aggressiveBid = (
+            minimum: number,
+            maximum: number,
+        ): number => {
+            const safe = safeEstimate();
+            if (difficulty === "easy") {
+                return rng.int(minimum, maximum);
+            }
+            if (difficulty === "medium") {
+                return minimum;
+            }
+            const ambitious = Math.floor(
+                safe * (0.8 + tuning.aggression * 0.4),
+            );
+            return Math.max(minimum, Math.min(maximum, ambitious));
+        };
 
         if (view.canPlayDisc && view.myHand.length > 0) {
-            const hasOwnSkullOnMat = view.myMat.includes("skull");
-            if (
-                view.canStartChallenge &&
-                !hasOwnSkullOnMat &&
-                view.maxBid >= 4 &&
-                ctx.rng.next() < 0.35
-            ) {
-                const bid = ctx.rng.int(
-                    view.minBid,
-                    Math.min(view.maxBid, view.minBid + 1),
-                );
-                return { type: "start_challenge", data: { bid } };
+            if (view.canStartChallenge && !hasOwnSkullOnMat) {
+                if (difficulty === "easy") {
+                    if (view.maxBid >= 2 && rng.next() < 0.35) {
+                        return {
+                            type: "start_challenge",
+                            data: { bid: aggressiveBid(view.minBid, view.maxBid) },
+                        };
+                    }
+                } else if (difficulty === "medium") {
+                    if (
+                        view.maxBid >= 3 &&
+                        ownFlowers >= 1 &&
+                        rng.next() < 0.3
+                    ) {
+                        return {
+                            type: "start_challenge",
+                            data: { bid: view.minBid },
+                        };
+                    }
+                } else if (
+                    view.maxBid >= 2 &&
+                    safeEstimate() >= view.minBid
+                ) {
+                    return {
+                        type: "start_challenge",
+                        data: { bid: aggressiveBid(view.minBid, view.maxBid) },
+                    };
+                }
             }
 
             const hasFlower = view.myHand.includes("flower");
             const hasSkull = view.myHand.includes("skull");
-            const disc =
-                hasFlower && hasSkull
-                    ? ctx.rng.next() < 0.7
-                        ? "flower"
-                        : "skull"
-                    : view.myHand[0]!;
+            let disc: "flower" | "skull";
+            if (hasFlower && hasSkull) {
+                if (difficulty === "easy") {
+                    disc = rng.next() < 0.4 ? "flower" : "skull";
+                } else if (difficulty === "medium") {
+                    disc = rng.next() < 0.85 ? "flower" : "skull";
+                } else {
+                    disc = rng.next() < tuning.bluffRate ? "skull" : "flower";
+                }
+            } else {
+                disc = view.myHand[0]!;
+            }
             return { type: "play_disc", data: { disc } };
         }
 
         if (view.canStartChallenge) {
             return {
                 type: "start_challenge",
-                data: { bid: view.minBid },
+                data: {
+                    bid:
+                        difficulty === "hard" && !hasOwnSkullOnMat
+                            ? aggressiveBid(view.minBid, view.maxBid)
+                            : view.minBid,
+                },
             };
         }
 
         if (view.canRaiseBid || view.canPassBid) {
-            const hasOwnSkullOnMat = view.myMat.includes("skull");
-            if (
+            if (difficulty === "easy") {
+                if (view.canRaiseBid && rng.next() < 0.55) {
+                    return {
+                        type: "raise_bid",
+                        data: { bid: aggressiveBid(view.minBid, view.maxBid) },
+                    };
+                }
+                if (view.canPassBid) {
+                    return { type: "pass_bid", data: {} };
+                }
+            } else if (difficulty === "medium") {
+                if (
+                    view.canRaiseBid &&
+                    !hasOwnSkullOnMat &&
+                    view.minBid <= Math.ceil(view.maxBid * 0.6) &&
+                    rng.next() < 0.45
+                ) {
+                    return { type: "raise_bid", data: { bid: view.minBid } };
+                }
+                if (view.canPassBid) {
+                    return { type: "pass_bid", data: {} };
+                }
+            } else if (
                 view.canRaiseBid &&
                 !hasOwnSkullOnMat &&
-                view.minBid <= Math.ceil(view.maxBid * 0.6) &&
-                ctx.rng.next() < 0.45
+                safeEstimate() >= view.minBid
             ) {
-                return { type: "raise_bid", data: { bid: view.minBid } };
-            }
-            if (view.canPassBid) {
+                return {
+                    type: "raise_bid",
+                    data: { bid: aggressiveBid(view.minBid, view.maxBid) },
+                };
+            } else if (view.canPassBid) {
                 return { type: "pass_bid", data: {} };
             }
         }
 
         if (view.selectableFlipOwnerIds.length > 0) {
+            if (difficulty === "hard") {
+                const ranked = view.selectableFlipOwnerIds
+                    .map((ownerId) => {
+                        const player = view.players.find(
+                            (entry) => entry.id === ownerId,
+                        );
+                        const score =
+                            (player?.handCount ?? 0) * 2 -
+                            (player?.faceDownCount ?? 0);
+                        return { ownerId, score };
+                    })
+                    .sort((a, b) => b.score - a.score)
+                    .map((entry) => entry.ownerId);
+                const ownerId = chooseRankedOption(ranked, rng, tuning);
+                return { type: "flip_disc", data: { ownerId } };
+            }
             return {
                 type: "flip_disc",
-                data: { ownerId: ctx.rng.pick(view.selectableFlipOwnerIds) },
+                data: { ownerId: rng.pick(view.selectableFlipOwnerIds) },
             };
         }
 
@@ -193,15 +294,31 @@ export const skullModule = defineGame({
             return {
                 type: "discard_lost_disc",
                 data: {
-                    discIndex: ctx.rng.pick(view.discardableDiscIndices),
+                    discIndex: rng.pick(view.discardableDiscIndices),
                 },
             };
         }
 
         if (view.canChooseNextStarter && view.nextStarterOptions.length > 0) {
+            if (difficulty === "hard") {
+                const ranked = view.nextStarterOptions
+                    .map((playerId) => {
+                        const player = view.players.find(
+                            (entry) => entry.id === playerId,
+                        );
+                        return {
+                            playerId,
+                            score: -(player?.successfulChallenges ?? 0),
+                        };
+                    })
+                    .sort((a, b) => b.score - a.score)
+                    .map((entry) => entry.playerId);
+                const playerId = chooseRankedOption(ranked, rng, tuning);
+                return { type: "choose_next_starter", data: { playerId } };
+            }
             return {
                 type: "choose_next_starter",
-                data: { playerId: ctx.rng.pick(view.nextStarterOptions) },
+                data: { playerId: rng.pick(view.nextStarterOptions) },
             };
         }
 

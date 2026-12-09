@@ -14,6 +14,11 @@ import {
     playerIdSchema,
     type PlayerId,
 } from "~/game/shared/branded-ids";
+import {
+    botDifficultySchema,
+    DEFAULT_BOT_DIFFICULTY,
+    type BotDifficulty,
+} from "~/game/shared/bot-profile";
 
 export const gameTypes = [
     "quiz",
@@ -177,6 +182,7 @@ export const messageTypes = [
     "select_game",
     "add_bot",
     "remove_bot",
+    "set_bot_difficulty",
     "start",
     "end",
     "return_to_lobby",
@@ -198,6 +204,7 @@ export const playerSchema = Schema.Struct({
     name: Schema.mutableKey(joinedPlayerNameSchema),
     score: Schema.optionalKey(Schema.mutableKey(Schema.Number)),
     isBot: Schema.optionalKey(Schema.mutableKey(Schema.Boolean)),
+    botDifficulty: Schema.optionalKey(Schema.mutableKey(botDifficultySchema)),
 });
 
 export const gameParticipantSchema = Schema.Struct({
@@ -275,6 +282,20 @@ export {
     parsePlayerId,
 } from "~/game/shared/branded-ids";
 export type { PlayerId } from "~/game/shared/branded-ids";
+export {
+    botDifficulties,
+    botDifficultySchema,
+    BOT_DIFFICULTY_LABELS,
+    BOT_DIFFICULTY_PROFILES,
+    DEFAULT_BOT_DIFFICULTY,
+    nextBotDifficulty,
+    resolveBotProfile,
+} from "~/game/shared/bot-profile";
+export type {
+    BotDifficulty,
+    BotProfile,
+    BotTuning,
+} from "~/game/shared/bot-profile";
 
 export type RoomProcessResult =
     | { kind: "none" }
@@ -354,6 +375,7 @@ export const clientMessageSchema = Schema.Union([
         data: Schema.mutableKey(
             Schema.Struct({
                 name: Schema.optionalKey(playerNameSchema),
+                difficulty: Schema.optionalKey(botDifficultySchema),
             }),
         ),
     }),
@@ -364,6 +386,17 @@ export const clientMessageSchema = Schema.Union([
         data: Schema.mutableKey(
             Schema.Struct({
                 botId: playerIdSchema,
+            }),
+        ),
+    }),
+    Schema.Struct({
+        playerId: Schema.mutableKey(playerIdSchema),
+        playerName: Schema.mutableKey(playerNameSchema),
+        type: Schema.mutableKey(Schema.Literal("set_bot_difficulty")),
+        data: Schema.mutableKey(
+            Schema.Struct({
+                botId: playerIdSchema,
+                difficulty: botDifficultySchema,
             }),
         ),
     }),
@@ -583,7 +616,7 @@ export const server = (state: GameState) => {
                 return { kind: "none" };
             }
 
-            const added = s.addBot(parsed.data.name);
+            const added = s.addBot(parsed.data.name, parsed.data.difficulty);
             if (added) {
                 maybeBroadcastRoomState();
             }
@@ -597,6 +630,21 @@ export const server = (state: GameState) => {
 
             const removed = s.removeBot(parsed.data.botId);
             if (removed) {
+                maybeBroadcastRoomState();
+            }
+            return { kind: "none" };
+        }
+
+        if (type === "set_bot_difficulty") {
+            if (state.phase !== "lobby" || state.hostId !== playerId) {
+                return { kind: "none" };
+            }
+
+            const updated = s.setBotDifficulty(
+                parsed.data.botId,
+                parsed.data.difficulty,
+            );
+            if (updated) {
                 maybeBroadcastRoomState();
             }
             return { kind: "none" };
@@ -731,7 +779,10 @@ export const server = (state: GameState) => {
             return state.players;
         },
 
-        addBot: (name?: string): Player | null => {
+        addBot: (
+            name?: string,
+            difficulty?: BotDifficulty,
+        ): Player | null => {
             const maxAllowed = Math.min(
                 GAME_RULES[state.selectedGameType].maxPlayers ??
                     MAX_ROOM_PLAYERS_WITH_BOTS,
@@ -748,6 +799,7 @@ export const server = (state: GameState) => {
                 name: pickBotName(state.players, name),
                 score: 0,
                 isBot: true,
+                botDifficulty: difficulty ?? DEFAULT_BOT_DIFFICULTY,
             };
             state.players.push(bot);
             return bot;
@@ -761,6 +813,20 @@ export const server = (state: GameState) => {
                 return false;
             }
             state.players.splice(index, 1);
+            return true;
+        },
+
+        setBotDifficulty: (
+            botId: PlayerId,
+            difficulty: BotDifficulty,
+        ): boolean => {
+            const bot = state.players.find(
+                (player) => player.id === botId && player.isBot === true,
+            );
+            if (!bot) {
+                return false;
+            }
+            bot.botDifficulty = difficulty;
             return true;
         },
 

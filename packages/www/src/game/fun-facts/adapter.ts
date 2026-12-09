@@ -1,6 +1,13 @@
 import { Schema } from "effect";
 
+import {
+    chooseRankedOption,
+    shouldMakeMistake,
+    type BotDifficulty,
+    type BotTuning,
+} from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
+import type { Rng } from "~/game/shared/rng";
 import {
     emptyDataSchema,
     nonNegativeIntSchema,
@@ -14,6 +21,17 @@ import {
 import { funFactsStateSchema } from "./schemas";
 import { getFunFactsTableView } from "./table-view";
 import { getPlayerViewFromTable } from "./views";
+
+function botNumber(
+    rng: Rng,
+    difficulty: BotDifficulty,
+    tuning: BotTuning,
+): number {
+    if (difficulty === "easy") return rng.int(1, 99);
+    if (difficulty === "medium") return rng.int(15, 85);
+    if (shouldMakeMistake(rng, tuning)) return rng.int(10, 90);
+    return 50 + rng.int(-20, 20);
+}
 
 export const funFactsModule = defineGame({
     gameTypes: ["fun_facts"],
@@ -149,7 +167,9 @@ export const funFactsModule = defineGame({
             if (!view.hasAnswered) {
                 return {
                     type: "submit_answer",
-                    data: { answer: ctx.rng.int(10, 90) },
+                    data: {
+                        answer: botNumber(ctx.rng, ctx.difficulty, ctx.tuning),
+                    },
                 };
             }
             if (
@@ -166,9 +186,18 @@ export const funFactsModule = defineGame({
             const count = view.placedArrows.length;
             const rawAnswer = view.myAnswer ?? 50;
             const normalized = Math.max(0, Math.min(1, rawAnswer / 100));
-            const position = Math.min(
+            const ideal = Math.min(
                 count,
                 Math.max(0, Math.round(normalized * count)),
+            );
+            const ranked = Array.from({ length: count + 1 }, (_, i) => i).sort(
+                (a, b) =>
+                    Math.abs(a - ideal) - Math.abs(b - ideal) || a - b,
+            );
+            const position = chooseRankedOption(
+                ranked,
+                ctx.rng,
+                ctx.tuning,
             );
             return {
                 type: "place_arrow",

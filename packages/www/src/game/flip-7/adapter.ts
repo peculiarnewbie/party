@@ -1,6 +1,8 @@
 import { Schema } from "effect";
 
+import { chooseRankedOption, shouldMakeMistake, type BotDifficulty, type BotTuning } from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
+import type { Rng } from "~/game/shared/rng";
 import { emptyDataSchema } from "~/game/shared/wire-schemas";
 import {
     endGameByHost,
@@ -13,36 +15,83 @@ import { getFlip7TableView } from "./table-view";
 import type { Flip7Action } from "./types";
 import { getPlayerView, type Flip7PlayerView } from "./views";
 
-function chooseFlip7Target(view: Flip7PlayerView): string | null {
+function estimateBustProbability(view: Flip7PlayerView): number {
+    const me = view.players.find((player) => player.id === view.myId);
+    if (!me) {
+        return 0;
+    }
+    const held = new Set(
+        me.cards.filter((card) => card.kind === "number" && card.value !== null).map((card) => card.value as number),
+    );
+    if (held.size === 0) {
+        return 0;
+    }
+    const visibleCounts = new Map<number, number>();
+    for (const player of view.players) {
+        for (const card of player.cards) {
+            if (card.kind === "number" && card.value !== null) {
+                visibleCounts.set(card.value, (visibleCounts.get(card.value) ?? 0) + 1);
+            }
+        }
+    }
+    const remaining = Math.max(1, view.deckCount);
+    let bustCards = 0;
+    for (const value of held) {
+        bustCards += Math.max(0, value - (visibleCounts.get(value) ?? 0));
+    }
+    const bustProb = Math.min(0.95, bustCards / remaining);
+    if (me.hasSecondChance) {
+        return bustProb * bustProb;
+    }
+    return bustProb;
+}
+
+function chooseFlip7Target(
+    view: Flip7PlayerView,
+    bot: { rng: Rng; difficulty: BotDifficulty; tuning: BotTuning },
+): string | null {
     if (view.validTargetIds.length === 0) {
         return null;
     }
 
+    const { rng, difficulty, tuning } = bot;
+    if (difficulty === "easy") {
+        return rng.pick(view.validTargetIds);
+    }
+
     const validSet = new Set(view.validTargetIds);
-    const validPlayers = view.players.filter((player) =>
-        validSet.has(player.id),
-    );
+    const validPlayers = view.players.filter((player) => validSet.has(player.id));
     if (validPlayers.length === 0) {
         return view.validTargetIds[0] ?? null;
     }
 
-    const opponents = validPlayers.filter((player) => player.id !== view.myId);
-    const pool = opponents.length > 0 ? opponents : validPlayers;
     const card = view.targetChoice?.card;
+    const opponents = validPlayers.filter((player) => player.id !== view.myId);
 
     if (card === "second_chance") {
-        pool.sort(
-            (a, b) =>
-                a.totalScore + a.roundScore - (b.totalScore + b.roundScore),
+        if ((difficulty === "medium" || difficulty === "hard") && validSet.has(view.myId)) {
+            const me = validPlayers.find((player) => player.id === view.myId);
+            const bestOther = [...opponents].sort(
+                (a, b) => a.totalScore + a.roundScore - (b.totalScore + b.roundScore),
+            )[0];
+            const myTotal = me ? me.totalScore + me.roundScore : Number.MAX_SAFE_INTEGER;
+            const otherTotal = bestOther ? bestOther.totalScore + bestOther.roundScore : Number.MAX_SAFE_INTEGER;
+            if (myTotal <= otherTotal) {
+                return view.myId;
+            }
+        }
+        const pool = opponents.length > 0 ? opponents : validPlayers;
+        const ranked = [...pool].sort(
+            (a, b) => a.totalScore + a.roundScore - (b.totalScore + b.roundScore),
         );
-        return pool[0]?.id ?? view.validTargetIds[0] ?? null;
+        return chooseRankedOption(ranked.map((player) => player.id), rng, tuning);
     }
 
-    pool.sort(
-        (a, b) =>
-            b.totalScore + b.roundScore - (a.totalScore + a.roundScore),
+    const pool = opponents.length > 0 ? opponents : validPlayers;
+    const ranked = [...pool].sort(
+        (a, b) => b.totalScore + b.roundScore - (a.totalScore + a.roundScore),
     );
-    return pool[0]?.id ?? view.validTargetIds[0] ?? null;
+    return chooseRankedOption(ranked.map((player) => player.id), rng, tuning);
 }
 
 export const flip7Module = defineGame({
@@ -139,8 +188,9 @@ export const flip7Module = defineGame({
         };
     },
     botAction(view, ctx) {
+        const bot = { rng: ctx.rng, difficulty: ctx.difficulty, tuning: ctx.tuning };
         if (view.phase === "awaiting_target" && view.requiresMyTargetChoice) {
-            const targetId = chooseFlip7Target(view);
+            const targetId = chooseFlip7Target(view, bot);
             if (!targetId) return null;
             return { type: "choose_target", data: { targetId } };
         }
@@ -158,10 +208,32 @@ export const flip7Module = defineGame({
             const reachesTarget =
                 me.roundScore > 0 &&
                 me.totalScore + me.roundScore >= view.targetScore;
-            const shouldStay =
-                reachesTarget ||
-                (!me.hasSecondChance &&
-                    (me.uniqueNumberCount >= 4 || me.roundScore >= 26));
+
+            let shouldStay: boolean;
+            if (ctx.difficulty === "easy") {
+                shouldStay = me.uniqueNumberCount >= 3 || me.roundScore >= 20;
+            } else if (ctx.difficulty === "medium") {
+                shouldStay =
+                    reachesTarget ||
+                    (!me.hasSecondChance &&
+                        (me.uniqueNumberCount >= 4 || me.roundScore >= 26));
+            } else {
+                if (reachesTarget) {
+                    shouldStay = true;
+                } else if (me.uniqueNumberCount >= 6) {
+                    shouldStay = false;
+                } else {
+                    const bustProb = estimateBustProbability(view);
+                    const hasMultiplier = me.cards.some((card) => card.kind === "multiplier");
+                    const gain = 8.3 * (hasMultiplier ? 2 : 1) + 0.6;
+                    const expectedValue = (1 - bustProb) * gain - bustProb * me.roundScore;
+                    shouldStay = !(expectedValue > 0 && bustProb < 0.12 + ctx.tuning.aggression * 0.28);
+                }
+            }
+
+            if (!reachesTarget && ctx.difficulty !== "hard" && shouldMakeMistake(ctx.rng, ctx.tuning)) {
+                shouldStay = !shouldStay;
+            }
 
             return shouldStay
                 ? { type: "stay", data: {} }

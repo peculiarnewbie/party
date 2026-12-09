@@ -881,6 +881,10 @@ export class GameRoom extends DurableObject {
                 this.state.players
                     .filter((player) => player.isBot === true)
                     .map((player) => player.id),
+            getBotDifficulty: (playerId) =>
+                this.state.players.find(
+                    (player) => player.id === playerId && player.isBot === true,
+                )?.botDifficulty,
             isPlayerConnected: (playerId) => this.playerSockets.has(playerId),
             scheduleBotTimer: (delayMs, onElapsed) =>
                 this.scheduleDurableBotTimer(delayMs, onElapsed),
@@ -1875,7 +1879,15 @@ export class GameRoom extends DurableObject {
                                         id: player.id,
                                         name: player.name,
                                         ...(player.isBot
-                                            ? { isBot: true }
+                                            ? {
+                                                  isBot: true,
+                                                  ...(player.botDifficulty
+                                                      ? {
+                                                            botDifficulty:
+                                                                player.botDifficulty,
+                                                        }
+                                                      : {}),
+                                              }
                                             : {}),
                                     }));
                                 gameAdapter.initGame(
@@ -1969,7 +1981,8 @@ export class GameRoom extends DurableObject {
                         if (
                             sharedMessage.type === "select_game" ||
                             sharedMessage.type === "add_bot" ||
-                            sharedMessage.type === "remove_bot"
+                            sharedMessage.type === "remove_bot" ||
+                            sharedMessage.type === "set_bot_difficulty"
                         ) {
                             if (
                                 this.state.phase === "lobby" &&

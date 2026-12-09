@@ -1,5 +1,11 @@
 import { Schema } from "effect";
 
+import {
+    chooseRankedOption,
+    shouldMakeMistake,
+    type BotDifficulty,
+    type BotTuning,
+} from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
 import type { Rng } from "~/game/shared/rng";
 import { emptyDataSchema, shortTextSchema } from "~/game/shared/wire-schemas";
@@ -82,7 +88,12 @@ const KEYWORD_ANSWER_BANKS: readonly {
 
 const FALLBACK_ANSWERS = ["Coffee", "Phone", "Pizza"] as const;
 
-function pickHerdAnswer(question: string | null, rng: Rng): string {
+function pickHerdAnswer(
+    question: string | null,
+    rng: Rng,
+    difficulty: BotDifficulty = "medium",
+    tuning?: BotTuning,
+): string {
     const lower = (question ?? "").toLowerCase();
     let pool: readonly string[] = FALLBACK_ANSWERS;
 
@@ -93,14 +104,31 @@ function pickHerdAnswer(question: string | null, rng: Rng): string {
         }
     }
 
-    const roll = rng.next();
-    if (roll < 0.55) {
+    if (tuning === undefined) {
+        const roll = rng.next();
+        if (roll < 0.55) {
+            return pool[0]!;
+        }
+        if (roll < 0.85 && pool.length > 1) {
+            return pool[1]!;
+        }
+        return rng.pick(pool);
+    }
+
+    if (difficulty === "easy") {
+        if (
+            pool.length > 1 &&
+            shouldMakeMistake(rng, tuning, 1.6)
+        ) {
+            return pool[pool.length - 1]!;
+        }
+        if (pool.length > 1 && rng.next() < 0.2) {
+            return pool[1]!;
+        }
         return pool[0]!;
     }
-    if (roll < 0.85 && pool.length > 1) {
-        return pool[1]!;
-    }
-    return rng.pick(pool);
+
+    return chooseRankedOption(pool, rng, tuning);
 }
 
 export const herdModule = defineGame({
@@ -293,7 +321,12 @@ export const herdModule = defineGame({
             return {
                 type: "submit_answer",
                 data: {
-                    answer: pickHerdAnswer(view.currentQuestion, ctx.rng),
+                    answer: pickHerdAnswer(
+                        view.currentQuestion,
+                        ctx.rng,
+                        ctx.difficulty,
+                        ctx.tuning,
+                    ),
                 },
             };
         }

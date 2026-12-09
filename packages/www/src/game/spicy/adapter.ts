@@ -1,5 +1,10 @@
 import { Schema } from "effect";
 
+import {
+    chooseRankedOption,
+    type BotDifficulty,
+    type BotTuning,
+} from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
 import { emptyDataSchema } from "~/game/shared/wire-schemas";
 import {
@@ -60,6 +65,80 @@ function pickBluffCard(
             allowedSpices.includes(card.spice),
     );
     return partial.length > 0 ? pick(partial) : pick(hand);
+}
+
+function suspicionForStackTop(stackTop: {
+    declaredNumber: number;
+    stackSize: number;
+}): number {
+    let suspicion = ((stackTop.declaredNumber - 1) / 9) * 0.4;
+    if (stackTop.stackSize >= 3) suspicion += 0.2;
+    if (stackTop.stackSize >= 5) suspicion += 0.15;
+    if (stackTop.declaredNumber >= 9) suspicion += 0.1;
+    return suspicion;
+}
+
+function bestChallengeTrait(stackTop: {
+    declaredNumber: number;
+    stackSize: number;
+}): "number" | "spice" {
+    const numberScore = stackTop.declaredNumber / 10 + (stackTop.stackSize > 2 ? 0.1 : 0);
+    const spiceScore = 0.3 + (stackTop.stackSize > 3 ? 0.2 : 0);
+    return numberScore >= spiceScore ? "number" : "spice";
+}
+
+function findHardHonestPlay(
+    hand: readonly SpicyCard[],
+    allowedNumbers: readonly number[],
+    allowedSpices: readonly (typeof SPICE_TYPES)[number][],
+) {
+    const standard = findHonestPlay(hand, allowedNumbers, allowedSpices);
+    if (standard) return standard;
+    const wildNumber = hand.find((card) => card.kind === "wild_number");
+    if (wildNumber && allowedNumbers.length > 0 && allowedSpices.length > 0) {
+        return {
+            cardId: wildNumber.id,
+            declaredNumber: allowedNumbers[0]!,
+            declaredSpice: allowedSpices[0]!,
+        };
+    }
+    const wildSpice = hand.find((card) => card.kind === "wild_spice");
+    if (wildSpice && allowedNumbers.length > 0 && allowedSpices.length > 0) {
+        return {
+            cardId: wildSpice.id,
+            declaredNumber: allowedNumbers[0]!,
+            declaredSpice: allowedSpices[0]!,
+        };
+    }
+    return null;
+}
+
+function pickPlausibleBluff(
+    hand: readonly SpicyCard[],
+    allowedNumbers: readonly number[],
+    allowedSpices: readonly (typeof SPICE_TYPES)[number][],
+    pick: <T>(items: readonly T[]) => T,
+) {
+    const partial = hand.filter(
+        (card) =>
+            card.kind === "wild_number" ||
+            card.kind === "wild_spice" ||
+            allowedNumbers.includes(card.number) ||
+            allowedSpices.includes(card.spice),
+    );
+    const pool = partial.length > 0 ? partial : hand;
+    const card = pick(pool);
+    const declaredNumber =
+        card.kind === "standard" &&
+        allowedNumbers.includes(card.number)
+            ? card.number
+            : allowedNumbers[0]!;
+    const declaredSpice =
+        card.kind === "standard" &&
+        allowedSpices.includes(card.spice)
+            ? card.spice
+            : allowedSpices[0]!;
+    return { cardId: card.id, declaredNumber, declaredSpice };
 }
 
 export const spicyModule = defineGame({
@@ -143,44 +222,128 @@ export const spicyModule = defineGame({
         if (view.phase === "game_over") {
             return null;
         }
+        const { difficulty, tuning, rng } = ctx;
 
         if (view.canConfirmLastCard) {
-            if (view.canChallenge && ctx.rng.next() < 0.7) {
-                return {
-                    type: "challenge",
-                    data: { trait: ctx.rng.pick(CHALLENGE_TRAITS) },
-                };
+            if (difficulty === "easy") {
+                if (view.canChallenge && rng.next() < 0.5) {
+                    return {
+                        type: "challenge",
+                        data: { trait: rng.pick(CHALLENGE_TRAITS) },
+                    };
+                }
+            } else if (difficulty === "medium") {
+                if (view.canChallenge && rng.next() < 0.3) {
+                    return {
+                        type: "challenge",
+                        data: { trait: rng.pick(CHALLENGE_TRAITS) },
+                    };
+                }
+            } else if (view.canChallenge && view.stackTop) {
+                const suspicion = suspicionForStackTop(view.stackTop);
+                const traitRanked: ("number" | "spice")[] =
+                    bestChallengeTrait(view.stackTop) === "number"
+                        ? ["number", "spice"]
+                        : ["spice", "number"];
+                const trait = chooseRankedOption(traitRanked, rng, tuning);
+                if (suspicion > 0.4) {
+                    return { type: "challenge", data: { trait } };
+                }
             }
             return { type: "confirm_last_card", data: {} };
         }
 
         if (view.phase === "playing" && view.canChallenge && view.stackTop) {
-            let challengeChance = 0.08;
-            if (view.stackTop.stackSize >= 3) {
-                challengeChance += 0.12;
-            }
-            if (view.stackTop.declaredNumber >= 8) {
-                challengeChance += 0.1;
-            }
-            if (ctx.rng.next() < challengeChance) {
-                return {
-                    type: "challenge",
-                    data: { trait: ctx.rng.pick(CHALLENGE_TRAITS) },
-                };
+            if (difficulty === "easy") {
+                if (rng.next() < 0.15) {
+                    return {
+                        type: "challenge",
+                        data: { trait: rng.pick(CHALLENGE_TRAITS) },
+                    };
+                }
+            } else if (difficulty === "medium") {
+                let challengeChance = 0.08;
+                if (view.stackTop.stackSize >= 3) {
+                    challengeChance += 0.12;
+                }
+                if (view.stackTop.declaredNumber >= 8) {
+                    challengeChance += 0.1;
+                }
+                if (rng.next() < challengeChance) {
+                    return {
+                        type: "challenge",
+                        data: { trait: rng.pick(CHALLENGE_TRAITS) },
+                    };
+                }
+            } else {
+                const suspicion = suspicionForStackTop(view.stackTop);
+                const traitRanked: ("number" | "spice")[] =
+                    bestChallengeTrait(view.stackTop) === "number"
+                        ? ["number", "spice"]
+                        : ["spice", "number"];
+                const trait = chooseRankedOption(traitRanked, rng, tuning);
+                if (suspicion > 0.35) {
+                    return { type: "challenge", data: { trait } };
+                }
             }
         }
 
         if (view.canPlayCard && view.myHand.length > 0) {
+            if (difficulty === "hard") {
+                const honest = findHardHonestPlay(
+                    view.myHand,
+                    view.allowedDeclarationNumbers,
+                    view.allowedDeclarationSpices,
+                );
+                if (honest) {
+                    return { type: "play_card", data: honest };
+                }
+                const shouldBluff = rng.next() < tuning.bluffRate;
+                if (!shouldBluff && view.canPass && view.myHand.length >= 9) {
+                    return { type: "pass", data: {} };
+                }
+                const bluff = pickPlausibleBluff(
+                    view.myHand,
+                    view.allowedDeclarationNumbers,
+                    view.allowedDeclarationSpices,
+                    rng.pick,
+                );
+                return { type: "play_card", data: bluff };
+            }
+
             const honest = findHonestPlay(
                 view.myHand,
                 view.allowedDeclarationNumbers,
                 view.allowedDeclarationSpices,
             );
-            if (honest && (view.myHand.length === 1 || ctx.rng.next() < 0.8)) {
+            if (difficulty === "easy") {
+                if (honest && (view.myHand.length === 1 || rng.next() < 0.5)) {
+                    return { type: "play_card", data: honest };
+                }
+                if (view.canPass && view.myHand.length >= 6 && rng.next() < 0.3) {
+                    return { type: "pass", data: {} };
+                }
+                const card = pickBluffCard(
+                    view.myHand,
+                    view.allowedDeclarationNumbers,
+                    view.allowedDeclarationSpices,
+                    rng.pick,
+                );
+                return {
+                    type: "play_card",
+                    data: {
+                        cardId: card.id,
+                        declaredNumber: rng.pick(view.allowedDeclarationNumbers),
+                        declaredSpice: rng.pick(view.allowedDeclarationSpices),
+                    },
+                };
+            }
+
+            if (honest && (view.myHand.length === 1 || rng.next() < 0.8)) {
                 return { type: "play_card", data: honest };
             }
 
-            if (view.canPass && view.myHand.length >= 8 && ctx.rng.next() < 0.2) {
+            if (view.canPass && view.myHand.length >= 8 && rng.next() < 0.2) {
                 return { type: "pass", data: {} };
             }
 
@@ -188,18 +351,18 @@ export const spicyModule = defineGame({
                 view.myHand,
                 view.allowedDeclarationNumbers,
                 view.allowedDeclarationSpices,
-                ctx.rng.pick,
+                rng.pick,
             );
             const declaredNumber =
                 card.kind === "standard" &&
                 view.allowedDeclarationNumbers.includes(card.number)
                     ? card.number
-                    : ctx.rng.pick(view.allowedDeclarationNumbers);
+                    : rng.pick(view.allowedDeclarationNumbers);
             const declaredSpice =
                 card.kind === "standard" &&
                 view.allowedDeclarationSpices.includes(card.spice)
                     ? card.spice
-                    : ctx.rng.pick(view.allowedDeclarationSpices);
+                    : rng.pick(view.allowedDeclarationSpices);
 
             return {
                 type: "play_card",
