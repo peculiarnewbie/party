@@ -170,14 +170,14 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
     });
 
     return (
-        <div data-testid="rps-room" class="min-h-screen bg-[#12121e] font-karla flex flex-col">
-            <div class="flex items-center justify-between px-4 py-3 bg-[#0c0c18] border-b-2 border-[#e8c547]/40">
+        <div data-testid="rps-room" class="min-h-screen paper text-ink font-karla flex flex-col">
+            <div class="flex items-center justify-between px-4 py-3 bg-kraft border-b-3 border-ink">
                 <div class="flex items-center gap-3">
-                    <span data-testid="rps-title" class="font-bebas text-[1.1rem] tracking-[.12em] text-[#e8c547]">
+                    <span data-testid="rps-title" class="font-bebas text-[1.1rem] tracking-[.12em] text-ink">
                         RPS TOURNAMENT
                     </span>
                     <Show when={gameView()}>
-                        <span data-testid="rps-round-label" class="font-bebas text-[.75rem] tracking-[.15em] text-[#e8e0d0]/60">
+                        <span data-testid="rps-round-label" class="font-bebas text-[.75rem] tracking-[.15em] text-muted">
                             {getRoundLabel(currentRound(), totalRounds())}
                         </span>
                     </Show>
@@ -186,7 +186,7 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                     <Show
                         when={props.isHost}
                         fallback={
-                            <span data-testid="rps-best-of-label" class="font-bebas text-[.65rem] tracking-[.15em] text-[#e8e0d0]/40">
+                            <span data-testid="rps-best-of-label" class="font-bebas text-[.65rem] tracking-[.15em] text-muted">
                                 BO{bestOf()}
                             </span>
                         }
@@ -200,7 +200,7 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                     <Show when={props.isHost && phase() !== "tournament_over"}>
                         <button
                             data-testid="rps-end-button"
-                            class="font-bebas text-[.7rem] tracking-[.15em] text-[#c0261a] border border-[#c0261a]/40 px-2 py-0.5 hover:bg-[#c0261a]/10 transition-colors"
+                            class="font-bebas text-[.7rem] tracking-[.15em] bg-tomato text-cream border-2 border-ink px-2 py-0.5 shadow-[2px_2px_0_#1a1a1a] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[4px_4px_0_#1a1a1a] transition-all duration-[120ms]"
                             onClick={props.onEndGame}
                         >
                             END
@@ -214,7 +214,7 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                     class="text-center py-2 px-4 animate-fade-in"
                     style={{ "--fade-key": announcementKey() } as any}
                 >
-                    <span class="font-bebas text-[1.4rem] tracking-[.12em] text-[#e8c547] drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+                    <span class="font-bebas text-[1.4rem] tracking-[.12em] text-navy border-2 border-ink bg-cream px-3 py-0.5 shadow-[3px_3px_0_#1a1a1a]">
                         {announcement()}
                     </span>
                 </div>
@@ -224,7 +224,7 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                 {(message) => (
                     <p
                         role="alert"
-                        class="mx-4 mt-2 border border-[#c0261a]/60 bg-[#c0261a]/10 px-4 py-2 text-center font-karla text-sm text-[#e8a09a]"
+                        class="mx-4 mt-2 border-2 border-ink bg-cream px-4 py-2 text-center font-karla text-sm text-tomato shadow-ink-sm"
                     >
                         {message()}
                     </p>
@@ -236,7 +236,7 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                     fallback={
                         <p
                             role="status"
-                            class="py-8 text-center font-bebas text-[.8rem] tracking-[.18em] text-[#e8e0d0]/50 animate-pulse"
+                            class="py-8 text-center font-bebas text-[.8rem] tracking-[.18em] text-muted animate-pulse"
                         >
                             <Show
                                 when={gameView()}
@@ -326,10 +326,10 @@ function BestOfSelector(props: {
                 {(bo) => (
                     <button
                         disabled={props.disabled}
-                        class={`font-bebas text-[.65rem] tracking-[.1em] px-2 py-0.5 transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                        class={`font-bebas text-[.65rem] tracking-[.1em] px-2 py-0.5 border-2 border-ink transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                             props.current === bo
-                                ? "bg-[#e8c547] text-[#12121e]"
-                                : "text-[#e8e0d0]/50 border border-[#e8e0d0]/20 hover:border-[#e8c547]/40"
+                                ? "bg-sun text-ink shadow-[2px_2px_0_#1a1a1a]"
+                                : "bg-cream text-muted hover:text-ink"
                         }`}
                         onClick={() => props.onChange(bo)}
                     >
@@ -376,19 +376,19 @@ function ActiveMatchScreen(props: {
 
     return (
         <div data-testid="rps-active-match" class="flex flex-col items-center gap-5 py-4">
-            <div data-testid="rps-match-round-label" class="font-bebas text-[.7rem] tracking-[.22em] text-[#e8c547]/70">
+            <div data-testid="rps-match-round-label" class="font-bebas text-[.7rem] tracking-[.22em] text-navy">
                 {props.roundLabel}
             </div>
 
             <div class="flex items-center gap-4">
-                <span class="font-karla text-[1rem] text-[#e8e0d0]">YOU</span>
+                <span class="font-karla text-[1rem] text-ink">YOU</span>
                 <div class="flex items-center gap-2">
                     <ScoreDisplay
                         wins={myWins()}
                         needed={needed()}
-                        color="#4caf50"
+                        color="#0f766e"
                     />
-                    <span class="font-bebas text-[.9rem] text-[#e8e0d0]/40">
+                    <span class="font-bebas text-[.9rem] text-muted">
                         vs
                     </span>
                     <ScoreDisplay
@@ -397,7 +397,7 @@ function ActiveMatchScreen(props: {
                         color="#c0261a"
                     />
                 </div>
-                <span class="font-karla text-[1rem] text-[#e8e0d0]">
+                <span class="font-karla text-[1rem] text-ink">
                     {opponent().name.toUpperCase()}
                 </span>
             </div>
@@ -406,32 +406,26 @@ function ActiveMatchScreen(props: {
                 {(result) => (
                     <div
                         data-testid="rps-last-throw"
-                        class={`border-2 rounded-lg px-6 py-3 text-center ${
-                            result().draw
-                                ? "border-[#e8e0d0]/30 bg-[#1a1a2e]"
-                                : result().won
-                                  ? "border-[#4caf50]/40 bg-[#4caf50]/10"
-                                  : "border-[#c0261a]/40 bg-[#c0261a]/10"
-                        }`}
+                        class="border-2 border-ink bg-cream px-6 py-3 text-center shadow-ink-sm"
                     >
                         <div class="flex items-center justify-center gap-4 mb-1">
-                            <span class="font-bebas text-[1.2rem] tracking-[.08em] text-[#e8e0d0]">
+                            <span class="font-bebas text-[1.2rem] tracking-[.08em] text-ink">
                                 {CHOICE_LABEL[result().myChoice]}
                             </span>
-                            <span class="font-bebas text-[.8rem] text-[#e8e0d0]/40">
+                            <span class="font-bebas text-[.8rem] text-muted">
                                 vs
                             </span>
-                            <span class="font-bebas text-[1.2rem] tracking-[.08em] text-[#e8e0d0]">
+                            <span class="font-bebas text-[1.2rem] tracking-[.08em] text-ink">
                                 {CHOICE_LABEL[result().oppChoice]}
                             </span>
                         </div>
                         <span
                             class={`font-bebas text-[.75rem] tracking-[.2em] ${
                                 result().draw
-                                    ? "text-[#e8e0d0]/60"
+                                    ? "text-muted"
                                     : result().won
-                                      ? "text-[#4caf50]"
-                                      : "text-[#c0261a]"
+                                      ? "text-teal"
+                                      : "text-tomato"
                             }`}
                         >
                             {result().draw
@@ -446,7 +440,7 @@ function ActiveMatchScreen(props: {
 
             <Show when={needsToThrow()}>
                 <div class="flex flex-col items-center gap-3">
-                    <span data-testid="rps-throw-prompt" class="font-bebas text-[.8rem] tracking-[.18em] text-[#e8e0d0]/70">
+                    <span data-testid="rps-throw-prompt" class="font-bebas text-[.8rem] tracking-[.18em] text-muted">
                         MAKE YOUR THROW
                     </span>
                     <div class="flex gap-3">
@@ -455,7 +449,7 @@ function ActiveMatchScreen(props: {
                                 <button
                                     data-testid={`rps-throw-${choice}`}
                                     disabled={props.disabled}
-                                    class="font-bebas text-[1.1rem] tracking-[.1em] bg-[#e8c547] text-[#12121e] border-2 border-[#12121e] px-5 py-3 shadow-[3px_3px_0_#2a2a4e] transition-all hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#2a2a4e] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-40 disabled:cursor-not-allowed"
+                                    class="font-bebas text-[1.1rem] tracking-[.1em] bg-sun text-ink border-2 border-ink px-5 py-3 shadow-[3px_3px_0_#1a1a1a] transition-all hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#1a1a1a] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-40 disabled:cursor-not-allowed"
                                     onClick={() => props.onThrow(choice)}
                                 >
                                     {CHOICE_LABEL[choice]}
@@ -469,19 +463,19 @@ function ActiveMatchScreen(props: {
             <Show when={myChoice()}>
                 <div data-testid="rps-my-choice" class="flex flex-col items-center gap-2 py-3">
                     <div class="flex items-center gap-2">
-                        <span class="font-bebas text-[1rem] tracking-[.1em] text-[#e8c547]">
+                        <span class="font-bebas text-[1rem] tracking-[.1em] text-navy">
                             {CHOICE_LABEL[myChoice()!]}
                         </span>
                     </div>
                     <Show
                         when={props.match.opponentHasThrown}
                         fallback={
-                            <span data-testid="rps-waiting-opponent" class="font-bebas text-[.75rem] tracking-[.15em] text-[#e8e0d0]/40 animate-pulse">
+                            <span data-testid="rps-waiting-opponent" class="font-bebas text-[.75rem] tracking-[.15em] text-muted animate-pulse">
                                 WAITING FOR OPPONENT...
                             </span>
                         }
                     >
-                        <span data-testid="rps-resolving" class="font-bebas text-[.75rem] tracking-[.15em] text-[#e8e0d0]/40">
+                        <span data-testid="rps-resolving" class="font-bebas text-[.75rem] tracking-[.15em] text-muted">
                             RESOLVING...
                         </span>
                     </Show>
@@ -497,7 +491,7 @@ function ScoreDisplay(props: { wins: number; needed: number; color: string }) {
             <For each={Array.from({ length: props.needed })}>
                 {(_, i) => (
                     <div
-                        class="w-3 h-3 rounded-full border"
+                        class="w-3 h-3 rounded-full border-2 border-ink"
                         style={{
                             "background-color":
                                 i() < props.wins ? props.color : "transparent",
@@ -525,15 +519,15 @@ function MatchCompleteWaiting(props: {
             <span
                 data-testid="rps-match-result"
                 class={`font-bebas text-[1.5rem] tracking-[.1em] ${
-                    won() ? "text-[#4caf50]" : "text-[#c0261a]"
+                    won() ? "text-teal" : "text-tomato"
                 }`}
             >
                 {won() ? "YOU WIN!" : "YOU LOSE"}
             </span>
-            <span class="font-karla text-[.9rem] text-[#e8e0d0]/60">
+            <span class="font-karla text-[.9rem] text-muted">
                 vs {opponent().name}
             </span>
-            <span class="font-bebas text-[.7rem] tracking-[.15em] text-[#e8e0d0]/40 animate-pulse">
+            <span class="font-bebas text-[.7rem] tracking-[.15em] text-muted animate-pulse">
                 WAITING FOR OTHER MATCHES...
             </span>
         </div>
@@ -543,13 +537,13 @@ function MatchCompleteWaiting(props: {
 function ByeScreen() {
     return (
         <div data-testid="rps-bye" class="flex flex-col items-center gap-3 py-8">
-            <span data-testid="rps-bye-title" class="font-bebas text-[1.2rem] tracking-[.12em] text-[#e8c547]">
+            <span data-testid="rps-bye-title" class="font-bebas text-[1.2rem] tracking-[.12em] text-navy">
                 BYE
             </span>
-            <span class="font-karla text-[.9rem] text-[#e8e0d0]/60">
+            <span class="font-karla text-[.9rem] text-muted">
                 You advance automatically this round
             </span>
-            <span class="font-bebas text-[.7rem] tracking-[.15em] text-[#e8e0d0]/40 animate-pulse">
+            <span class="font-bebas text-[.7rem] tracking-[.15em] text-muted animate-pulse">
                 WAITING FOR OTHER MATCHES...
             </span>
         </div>
@@ -559,10 +553,10 @@ function ByeScreen() {
 function EliminatedScreen() {
     return (
         <div data-testid="rps-eliminated" class="flex flex-col items-center gap-3 py-8">
-            <span data-testid="rps-eliminated-title" class="font-bebas text-[1.2rem] tracking-[.12em] text-[#c0261a]">
+            <span data-testid="rps-eliminated-title" class="font-bebas text-[1.2rem] tracking-[.12em] text-tomato">
                 ELIMINATED
             </span>
-            <span class="font-karla text-[.9rem] text-[#e8e0d0]/60">
+            <span class="font-karla text-[.9rem] text-muted">
                 Watch the remaining matches below
             </span>
         </div>
@@ -578,7 +572,7 @@ function RoundResultsScreen(props: {
 }) {
     return (
         <div data-testid="rps-round-results" class="flex flex-col items-center gap-4 py-4">
-            <span data-testid="rps-results-title" class="font-bebas text-[1.2rem] tracking-[.15em] text-[#e8c547]">
+            <span data-testid="rps-results-title" class="font-bebas text-[1.2rem] tracking-[.15em] text-ink">
                 {props.round.label} RESULTS
             </span>
             <div class="w-full max-w-md space-y-2">
@@ -586,8 +580,8 @@ function RoundResultsScreen(props: {
                     {(match) => <MatchResultCard match={match} />}
                 </For>
                 <Show when={props.round.byePlayer}>
-                    <div class="flex items-center justify-center px-4 py-2 bg-[#1a1a2e] border border-[#e8e0d0]/10 rounded">
-                        <span class="font-karla text-[.85rem] text-[#e8e0d0]/60">
+                    <div class="flex items-center justify-center px-4 py-2 bg-cream border-2 border-ink shadow-ink-sm">
+                        <span class="font-karla text-[.85rem] text-muted">
                             {props.round.byePlayer!.name} — BYE
                         </span>
                     </div>
@@ -596,7 +590,7 @@ function RoundResultsScreen(props: {
             <Show
                 when={props.isHost}
                 fallback={
-                    <span class="font-bebas text-[.7rem] tracking-[.15em] text-[#e8e0d0]/40 animate-pulse">
+                    <span class="font-bebas text-[.7rem] tracking-[.15em] text-muted animate-pulse">
                         WAITING FOR HOST...
                     </span>
                 }
@@ -604,7 +598,7 @@ function RoundResultsScreen(props: {
                 <button
                     data-testid="rps-next-round-button"
                     disabled={props.disabled}
-                    class="font-bebas text-[1rem] tracking-[.14em] bg-[#e8c547] text-[#12121e] border-2 border-[#12121e] px-8 py-3 shadow-[3px_3px_0_#2a2a4e] transition-all hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#2a2a4e] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none mt-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                    class="font-bebas text-[1rem] tracking-[.14em] bg-sun text-ink border-2 border-ink px-8 py-3 shadow-[3px_3px_0_#1a1a1a] transition-all hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#1a1a1a] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none mt-2 disabled:opacity-40 disabled:cursor-not-allowed"
                     onClick={props.onNextRound}
                 >
                     NEXT ROUND
@@ -616,24 +610,24 @@ function RoundResultsScreen(props: {
 
 function MatchResultCard(props: { match: RpsMatchView }) {
     return (
-        <div class="flex items-center justify-between px-4 py-3 bg-[#1a1a2e] border border-[#e8e0d0]/10 rounded">
+        <div class="flex items-center justify-between px-4 py-3 bg-cream border-2 border-ink shadow-ink-sm">
             <span
                 class={`font-karla text-[.9rem] flex-1 ${
                     props.match.winnerId === props.match.player1.id
-                        ? "text-[#e8c547] font-bold"
-                        : "text-[#e8e0d0]/60"
+                        ? "text-ink font-bold"
+                        : "text-muted"
                 }`}
             >
                 {props.match.player1.name}
             </span>
-            <span class="font-bebas text-[.9rem] tracking-[.1em] text-[#e8e0d0]/40 px-3">
+            <span class="font-bebas text-[.9rem] tracking-[.1em] text-muted px-3">
                 {props.match.player1Wins} — {props.match.player2Wins}
             </span>
             <span
                 class={`font-karla text-[.9rem] flex-1 text-right ${
                     props.match.winnerId === props.match.player2.id
-                        ? "text-[#e8c547] font-bold"
-                        : "text-[#e8e0d0]/60"
+                        ? "text-ink font-bold"
+                        : "text-muted"
                 }`}
             >
                 {props.match.player2.name}
@@ -655,16 +649,16 @@ function TournamentOverScreen(props: {
 
     return (
         <div data-testid="rps-tournament-over" class="flex flex-col items-center gap-4 py-8">
-            <span data-testid="rps-champion-label" class="font-bebas text-[.8rem] tracking-[.25em] text-[#e8c547]/60">
+            <span data-testid="rps-champion-label" class="font-bebas text-[.8rem] tracking-[.25em] text-muted">
                 TOURNAMENT CHAMPION
             </span>
-            <span data-testid="rps-champion-name" class="font-bebas text-[2.2rem] tracking-[.1em] text-[#e8c547]">
+            <span data-testid="rps-champion-name" class="font-bebas text-[2.2rem] tracking-[.1em] text-navy border-2 border-ink bg-cream px-4 py-1 shadow-ink">
                 {winnerName()}
             </span>
             <Show when={props.isHost}>
                 <button
                     data-testid="rps-return-button"
-                    class="font-bebas text-[.9rem] tracking-[.12em] text-[#e8e0d0] border border-[#e8c547]/40 px-5 py-2 hover:bg-[#e8c547]/10 transition-colors mt-4"
+                    class="font-bebas text-[.9rem] tracking-[.12em] bg-cream text-ink border-2 border-ink px-5 py-2 shadow-[3px_3px_0_#1a1a1a] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0_#1a1a1a] transition-all duration-[120ms] mt-4"
                     onClick={props.onReturnToLobby}
                 >
                     RETURN TO LOBBY
@@ -681,8 +675,8 @@ function BracketDisplay(props: {
     playerId: string;
 }) {
     return (
-        <div data-testid="rps-bracket" class="mt-4 border-t border-[#e8e0d0]/10 pt-4">
-            <div data-testid="rps-bracket-title" class="font-bebas text-[.7rem] tracking-[.2em] text-[#e8e0d0]/40 mb-3">
+        <div data-testid="rps-bracket" class="mt-4 border-t-2 border-ink/20 pt-4">
+            <div data-testid="rps-bracket-title" class="font-bebas text-[.7rem] tracking-[.2em] text-muted mb-3">
                 BRACKET
             </div>
             <div class="space-y-3">
@@ -692,8 +686,8 @@ function BracketDisplay(props: {
                             <div
                                 class={`font-bebas text-[.65rem] tracking-[.18em] mb-1.5 ${
                                     round.roundNumber === props.currentRound
-                                        ? "text-[#e8c547]"
-                                        : "text-[#e8e0d0]/30"
+                                        ? "text-navy"
+                                        : "text-muted"
                                 }`}
                             >
                                 {round.label}
@@ -708,29 +702,29 @@ function BracketDisplay(props: {
                                                 props.playerId;
                                         return (
                                             <div
-                                                class={`flex items-center gap-2 px-3 py-1.5 rounded text-[.8rem] ${
+                                                class={`flex items-center gap-2 px-3 py-1.5 border-2 text-[.8rem] ${
                                                     isMyMatch()
-                                                        ? "bg-[#e8c547]/10 border border-[#e8c547]/20"
-                                                        : "bg-[#1a1a2e]/50"
+                                                        ? "bg-sun/40 border-ink"
+                                                        : "bg-cream border-ink/20"
                                                 }`}
                                             >
                                                 <span
                                                     class={`font-karla flex-1 ${
                                                         match.winnerId ===
                                                         match.player1.id
-                                                            ? "text-[#e8c547]"
+                                                            ? "text-ink font-bold"
                                                             : match.winnerId &&
                                                                 match.winnerId !==
                                                                     match
                                                                         .player1
                                                                         .id
-                                                              ? "text-[#e8e0d0]/30 line-through"
-                                                              : "text-[#e8e0d0]/70"
+                                                              ? "text-muted line-through"
+                                                              : "text-ink/80"
                                                     }`}
                                                 >
                                                     {match.player1.name}
                                                 </span>
-                                                <span class="font-bebas text-[.7rem] text-[#e8e0d0]/30">
+                                                <span class="font-bebas text-[.7rem] text-muted">
                                                     {match.player1Wins}—
                                                     {match.player2Wins}
                                                 </span>
@@ -738,14 +732,14 @@ function BracketDisplay(props: {
                                                     class={`font-karla flex-1 text-right ${
                                                         match.winnerId ===
                                                         match.player2.id
-                                                            ? "text-[#e8c547]"
+                                                            ? "text-ink font-bold"
                                                             : match.winnerId &&
                                                                 match.winnerId !==
                                                                     match
                                                                         .player2
                                                                         .id
-                                                              ? "text-[#e8e0d0]/30 line-through"
-                                                              : "text-[#e8e0d0]/70"
+                                                              ? "text-muted line-through"
+                                                              : "text-ink/80"
                                                     }`}
                                                 >
                                                     {match.player2.name}
@@ -756,7 +750,7 @@ function BracketDisplay(props: {
                                                         "active"
                                                     }
                                                 >
-                                                    <span class="font-bebas text-[.55rem] tracking-[.1em] text-[#e8c547]/60 ml-1">
+                                                    <span class="font-bebas text-[.55rem] tracking-[.1em] text-tomato ml-1">
                                                         LIVE
                                                     </span>
                                                 </Show>
@@ -766,10 +760,10 @@ function BracketDisplay(props: {
                                 </For>
                                 <Show when={round.byePlayer}>
                                     <div class="flex items-center gap-2 px-3 py-1 text-[.75rem]">
-                                        <span class="font-karla text-[#e8e0d0]/40">
+                                        <span class="font-karla text-muted">
                                             {round.byePlayer!.name}
                                         </span>
-                                        <span class="font-bebas text-[.6rem] tracking-[.1em] text-[#e8e0d0]/20">
+                                        <span class="font-bebas text-[.6rem] tracking-[.1em] text-muted">
                                             BYE
                                         </span>
                                     </div>

@@ -264,15 +264,15 @@ export function BlackjackFelt(props: {
 
             <div
                 class="absolute z-10 -translate-x-1/2"
-                style={{ left: `${SHOE.x}%`, top: "1.5%" }}
+                style={{ left: `${SHOE.x}%`, top: "4%" }}
             >
                 <div
-                    class={`relative w-[calc(var(--u)*7)] h-[calc(var(--u)*6)] rounded-[calc(var(--u)*0.6)] bg-[#c9c0b0] flex items-end justify-center pb-[calc(var(--u)*0.4)] ${INK_EDGE}`}
+                    class={`relative w-[calc(var(--u)*7)] rounded-[calc(var(--u)*0.6)] bg-[#c9c0b0] flex flex-col items-center gap-[calc(var(--u)*0.45)] pt-[calc(var(--u)*0.55)] pb-[calc(var(--u)*0.4)] ${INK_EDGE}`}
                 >
-                    <div class="absolute -top-[calc(var(--u)*1.2)] left-[calc(var(--u)*1)] w-[calc(var(--u)*4.6)] rotate-[-8deg]">
+                    <div class="w-[calc(var(--u)*3.6)] rotate-[-6deg]">
                         <TableCard card={null} animate={false} class="w-full" />
                     </div>
-                    <span class="relative font-bebas text-[calc(var(--u)*1.1)] tracking-wider text-[#1a1a1a]">
+                    <span class="relative z-10 font-bebas leading-none text-[calc(var(--u)*1.1)] tracking-wider text-[#1a1a1a]">
                         Shoe {props.view.shoeCount}
                     </span>
                 </div>
@@ -290,7 +290,7 @@ export function BlackjackFelt(props: {
                         {(card, index) => (
                             <div
                                 class={
-                                    index > 0 ? "-ml-[calc(var(--u)*2.6)]" : ""
+                                    index > 0 ? "-ml-[calc(var(--u)*2.2)]" : ""
                                 }
                                 style={{
                                     "--deal-from-x": `${SHOE.x - 50}cqw`,
@@ -359,15 +359,16 @@ export function BlackjackFelt(props: {
                             props.view.dealer.value ??
                             props.view.dealer.upCardValue
                         }
+                        keyed
                     >
                         {(value) => (
                             <span
                                 class={`absolute -right-[calc(var(--u)*4.8)] top-1/2 -translate-y-1/2 min-w-[calc(var(--u)*3.6)] text-center rounded-[calc(var(--u)*0.5)] px-[calc(var(--u)*0.8)] pt-[calc(var(--u)*0.4)] pb-[calc(var(--u)*0.1)] font-bebas text-[calc(var(--u)*2)] leading-snug animate-stamp-in ${INK_EDGE} ${props.view.dealer.busted ? "bg-[#c0261a] text-[#f7f2de]" : "bg-[#f7f2de] text-[#1a1a1a]"}`}
                                 style={{
-                                    "animation-delay": `${dealerRevealDelay()}ms`,
+                                    "animation-delay": `${dealerRevealDelay() + 40}ms`,
                                 }}
                             >
-                                {props.view.dealer.busted ? "BUST" : value()}
+                                {props.view.dealer.busted ? "BUST" : value}
                             </span>
                         )}
                     </Show>
@@ -576,7 +577,7 @@ function SpotHand(props: {
                 <For each={props.hand.cards} keyed={false}>
                     {(card, index) => (
                         <div
-                            class={index > 0 ? "-ml-[calc(var(--u)*3.4)]" : ""}
+                            class={index > 0 ? "-ml-[calc(var(--u)*2.4)]" : ""}
                             style={{
                                 transform: `translateY(${-index * 0.7}cqw) rotate(${(index - (props.hand.cards.length - 1) / 2) * 4}deg)`,
                             }}

@@ -102,8 +102,8 @@ export function PokerFelt(props: {
 
     const geometry = () =>
         portrait()
-            ? { seat: [36, 40], bet: [22, 25], button: [29, 33] }
-            : { seat: [41, 39], bet: [29, 20], button: [34, 27] };
+            ? { seat: [36, 36], bet: [22, 25], button: [29, 33] }
+            : { seat: [41, 36], bet: [29, 20], button: [34, 27] };
 
     const seatPoint = (index: number) =>
         ellipsePoint(
@@ -553,7 +553,7 @@ export function PokerFelt(props: {
 
                                     <Show when={badgeKey()} keyed>
                                         <span
-                                            class={`absolute left-1/2 ${cardsBelow() ? "-top-[calc(var(--u)*2.9)]" : "-bottom-[calc(var(--u)*2.1)]"} -translate-x-1/2 whitespace-nowrap rounded-[calc(var(--u)*0.35)] border-[length:calc(var(--u)*0.2)] border-[#1a1a1a] px-[calc(var(--u)*0.9)] pt-[calc(var(--u)*0.3)] pb-[calc(var(--u)*0.05)] font-bebas tracking-wider text-[calc(var(--u)*1.45)] leading-snug shadow-[calc(var(--u)*0.25)_calc(var(--u)*0.25)_0_#1a1a1a] animate-stamp-in ${badgeCls()}`}
+                                            class={`absolute left-1/2 ${cardsBelow() ? "-top-[calc(var(--u)*3.6)]" : "-bottom-[calc(var(--u)*2.8)]"} -translate-x-1/2 whitespace-nowrap rounded-[calc(var(--u)*0.35)] border-[length:calc(var(--u)*0.2)] border-[#1a1a1a] px-[calc(var(--u)*0.9)] pt-[calc(var(--u)*0.3)] pb-[calc(var(--u)*0.05)] font-bebas tracking-wider text-[calc(var(--u)*1.45)] leading-snug shadow-[calc(var(--u)*0.25)_calc(var(--u)*0.25)_0_#1a1a1a] animate-stamp-in ${badgeCls()}`}
                                             style={{
                                                 "--stamp-rot":
                                                     index % 2 === 0

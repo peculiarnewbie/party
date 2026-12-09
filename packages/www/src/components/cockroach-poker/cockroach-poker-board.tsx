@@ -310,14 +310,18 @@ function StatusPlayer(props: {
         <div
             class={`flex min-w-0 items-center ${props.compact ? "gap-2" : "max-w-[160px] flex-col gap-2 text-center"}`}
         >
-            <PlayerAvatar
-                id={props.id}
-                index={props.index}
-                name={props.name}
-                class={
-                    props.display ? "h-20 w-20 text-4xl" : "h-10 w-10 text-xl"
-                }
-            />
+            <span class="inline-flex rounded-full border-[3px] border-cream">
+                <PlayerAvatar
+                    id={props.id}
+                    index={props.index}
+                    name={props.name}
+                    class={
+                        props.display
+                            ? "h-20 w-20 text-4xl"
+                            : "h-10 w-10 text-xl"
+                    }
+                />
+            </span>
             <span
                 class={`break-words font-bebas tracking-wide ${props.display ? "text-3xl" : "text-lg"}`}
             >

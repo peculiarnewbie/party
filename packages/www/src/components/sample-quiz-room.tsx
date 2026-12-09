@@ -180,10 +180,7 @@ export const SampleQuizRoom: Component<{
             </div>
 
             {/* ── Right: navy slab ── */}
-            <div
-                class="bg-[#1a3a6e] relative overflow-hidden max-sm:min-h-64"
-                style={{ "clip-path": "polygon(22% 0, 100% 0, 100% 100%, 0% 100%)" }}
-            >
+            <div class="bg-[#1a3a6e] relative overflow-hidden max-sm:min-h-64 sm:[clip-path:polygon(22%_0,100%_0,100%_100%,0%_100%)]">
                 {/* Concentric rings */}
                 <div
                     class="absolute rounded-full border-2 border-white/[.07]"
@@ -222,7 +219,7 @@ export const SampleQuizRoom: Component<{
                             <div class="font-bebas text-[.6rem] tracking-[.25em] text-[#ddd5c4] opacity-45 mb-2">
                                 YOUR ANSWER
                             </div>
-                            <div class="font-bebas text-[6rem] leading-none text-[#c0261a]">
+                            <div class="font-bebas text-[6rem] leading-none text-[#f5c542]">
                                 {playerAnswer()?.toUpperCase()}
                             </div>
                         </div>
@@ -231,8 +228,8 @@ export const SampleQuizRoom: Component<{
 
                 {/* Host: see all player answers */}
                 <Show when={props.isHost}>
-                    <div data-testid="quiz-host-answers" class="absolute inset-0 flex flex-col justify-center pl-16 pr-8 overflow-y-auto">
-                        <div class="font-bebas text-[.6rem] tracking-[.28em] text-[#ddd5c4] opacity-45 mb-4">
+                    <div data-testid="quiz-host-answers" class="absolute inset-0 flex flex-col justify-center px-8 py-10 overflow-y-auto max-sm:px-6 sm:pl-[27%] sm:pr-[9%]">
+                        <div class="font-bebas text-[.6rem] tracking-[.28em] text-[#f7f2de] opacity-75 mb-4">
                             PLAYER ANSWERS
                         </div>
                         <For each={playerAnswers()}>
@@ -244,7 +241,7 @@ export const SampleQuizRoom: Component<{
                                     <span class="font-bebas text-[.9rem] tracking-[.04em] text-[#ddd5c4] flex-1 truncate">
                                         {pa.player.name}
                                     </span>
-                                    <span class="font-bebas text-[1.2rem] tracking-[.05em] text-[#c0261a]">
+                                    <span class="flex h-8 min-w-8 items-center justify-center border-2 border-[#1a1a1a] bg-[#f5c542] px-2 font-bebas text-[1.1rem] tracking-[.05em] text-[#1a1a1a] shadow-[2px_2px_0_rgba(0,0,0,.45)]">
                                         {pa.answer.toUpperCase()}
                                     </span>
                                 </div>
@@ -253,7 +250,7 @@ export const SampleQuizRoom: Component<{
                         <Show when={playerAnswers().length === 0}>
                             <div
                                 data-testid="quiz-host-waiting"
-                                class="font-bebas text-[.8rem] tracking-[.12em] text-[#ddd5c4] opacity-30"
+                                class="font-bebas text-[.8rem] tracking-[.12em] text-[#f7f2de] opacity-70"
                                 style={{ animation: "bob1 4s ease-in-out infinite" }}
                             >
                                 WAITING FOR ANSWERS...

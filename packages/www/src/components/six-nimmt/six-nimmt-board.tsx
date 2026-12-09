@@ -91,10 +91,23 @@ export function SixNimmtBoard(props: {
                                 aria-label={description()}
                             >
                                 <span {...stylex.attrs(styles.playerDetails)}>
-                                    <span {...stylex.attrs(styles.playerName)}>
+                                    <span
+                                        {...stylex.attrs(
+                                            styles.playerName,
+                                            player().ready &&
+                                                styles.readyDetail,
+                                        )}
+                                    >
                                         {player().name}
                                     </span>
-                                    <strong>{player().score}</strong>
+                                    <strong
+                                        {...stylex.attrs(
+                                            player().ready &&
+                                                styles.readyDetail,
+                                        )}
+                                    >
+                                        {player().score}
+                                    </strong>
                                 </span>
                                 <span
                                     data-six-nimmt-source={player().id}
@@ -306,6 +319,7 @@ const styles = stylex.create({
         whiteSpace: "nowrap",
     },
     ready: { backgroundColor: colors.teal, color: colors.cream },
+    readyDetail: { color: colors.cream },
     me: { backgroundColor: colors.sun },
     left: { opacity: 0.5 },
     rows: {

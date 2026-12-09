@@ -29,7 +29,7 @@ export function PokerTableDisplay(props: {
             data-testid="poker-table-display"
             class="relative mx-auto w-full max-w-[1800px] px-6 pt-4 pb-6 flex flex-col items-center"
         >
-            <div class="w-full flex items-center justify-between gap-4 mb-2 font-bebas tracking-wider">
+            <div class="w-full flex items-center justify-between gap-4 mb-6 font-bebas tracking-wider">
                 <h1 class="text-4xl bg-[#c0261a] text-[#f7f2de] border-2 border-[#1a1a1a] px-4 pt-1.5 pb-0.5 shadow-[4px_4px_0_#1a1a1a] -rotate-2">
                     {props.title}
                 </h1>
@@ -71,7 +71,7 @@ export function PokerTableDisplay(props: {
                 </span>
             </div>
 
-            <div class="relative w-full max-w-[calc((100vh-200px)*2.15)] pt-[3%]">
+            <div class="relative w-full max-w-[calc((100vh-200px)*2.15)] pt-[5%]">
                 <PokerFelt
                     players={props.view.players}
                     board={props.view.board}

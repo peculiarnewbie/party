@@ -45,7 +45,7 @@ export function PerudoBoard(props: { view: PerudoTableView; large?: boolean }) {
                                 >
                                     {player().eliminated
                                         ? "OUT"
-                                        : `${player().diceCount} DICE`}
+                                        : `${reveal() ? (player().dice?.length ?? player().diceCount) : player().diceCount} DICE`}
                                 </p>
                             </div>
                         </div>

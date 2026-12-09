@@ -150,17 +150,20 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                                 : "max-w-3xl mx-auto px-4 py-6"
                         }
                     >
-                        <div class="flex items-start justify-between gap-3 mb-6">
+                        <div class="flex flex-wrap items-start justify-between gap-3 mb-6">
                             <div class="min-w-0 flex-1">
                                 <h1 class="font-bebas text-[2rem] tracking-[.08em] leading-none">
                                     FUN FACTS
                                 </h1>
-                                <div class="font-bebas text-[.75rem] tracking-[.2em] text-[#9a9080] break-all">
-                                    ROOM {props.roomId.toUpperCase()}
+                                <div class="flex flex-wrap items-baseline gap-x-2 font-bebas text-[.75rem] tracking-[.2em] text-[#9a9080]">
+                                    <span class="whitespace-nowrap">
+                                        ROOM {props.roomId.toUpperCase()}
+                                    </span>
                                     <Show when={v().roundNumber > 0}>
-                                        {" "}
-                                        &middot; ROUND {v().roundNumber} /{" "}
-                                        {v().totalRounds}
+                                        <span class="whitespace-nowrap">
+                                            &middot; ROUND {v().roundNumber} /{" "}
+                                            {v().totalRounds}
+                                        </span>
                                     </Show>
                                 </div>
                             </div>

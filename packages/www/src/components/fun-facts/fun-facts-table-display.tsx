@@ -127,10 +127,12 @@ export function FunFactsTableDisplay(props: { view: FunFactsTableView }) {
                             </For>
                         </div>
                     </Show>
-                    <p class="text-lg text-muted">
-                        Talk about where you belong, but keep your number
-                        secret. Lowest to highest!
-                    </p>
+                    <Show when={!revealed()}>
+                        <p class="text-lg text-muted">
+                            Talk about where you belong, but keep your number
+                            secret. Lowest to highest!
+                        </p>
+                    </Show>
                 </>
             }
         >

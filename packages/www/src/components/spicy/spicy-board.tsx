@@ -15,16 +15,20 @@ export function SpicyStatus(props: {
         props.view.players.find((player) => player.id === id)?.name ?? "—";
     const person = (id: string, label: string) => (
         <div class="flex min-w-0 flex-col items-center gap-2">
-            <PlayerAvatar
-                id={id}
-                name={playerName(id)}
-                index={props.view.players.findIndex(
-                    (player) => player.id === id,
-                )}
-                class={
-                    props.display ? "h-20 w-20 text-5xl" : "h-12 w-12 text-3xl"
-                }
-            />
+            <span class="inline-flex rounded-full border-[3px] border-cream">
+                <PlayerAvatar
+                    id={id}
+                    name={playerName(id)}
+                    index={props.view.players.findIndex(
+                        (player) => player.id === id,
+                    )}
+                    class={
+                        props.display
+                            ? "h-20 w-20 text-5xl"
+                            : "h-12 w-12 text-3xl"
+                    }
+                />
+            </span>
             <span
                 class={`max-w-40 break-words text-center font-bebas ${props.display ? "text-3xl" : "text-xl"}`}
             >
