@@ -1,3 +1,4 @@
+import { appendPublicLog } from "~/game/shared/public-log";
 import type { Rng } from "~/game/shared/rng";
 import type {
     Flip7Action,
@@ -12,6 +13,7 @@ import type {
     Flip7ShuffleMode,
     Flip7State,
     Flip7Result,
+    Flip7LogEvent,
 } from "./types";
 
 const TARGET_SCORE = 200;
@@ -27,6 +29,12 @@ function withRng<T>(rng: Rng | undefined, fn: () => T): T {
     } finally {
         activeRng = previous;
     }
+}
+
+type DrawContext = Extract<Flip7LogEvent, { type: "card_drawn" }>["during"];
+
+function logEvent(state: Flip7State, event: Flip7LogEvent) {
+    state.log = appendPublicLog(state.log, [event]);
 }
 
 function shuffleCards<T>(cards: T[], mode: Flip7ShuffleMode, rng?: Rng): T[] {
@@ -205,6 +213,7 @@ function drawCard(state: Flip7State): Flip7Card | null {
     if (state.deck.length === 0 && state.discardPile.length > 0) {
         state.deck = shuffleCards(state.discardPile, state.shuffleMode);
         state.discardPile = [];
+        logEvent(state, { type: "deck_reshuffled", count: state.deck.length });
     }
 
     if (state.deck.length === 0) {
@@ -301,6 +310,17 @@ function finalizeRound(
             winners: [...state.winners],
             endedByHost: state.endedByHost,
         };
+        logEvent(state, {
+            type: "round_over",
+            roundNumber: state.roundNumber,
+            endReason,
+            flip7WinnerId,
+        });
+        logEvent(state, {
+            type: "game_over",
+            winners: [...state.winners],
+            endedByHost: state.endedByHost,
+        });
         return;
     }
 
@@ -312,6 +332,12 @@ function finalizeRound(
         endReason,
         flip7WinnerId,
     };
+    logEvent(state, {
+        type: "round_over",
+        roundNumber: state.roundNumber,
+        endReason,
+        flip7WinnerId,
+    });
 }
 
 function applyFreeze(state: Flip7State, targetId: string) {
@@ -334,6 +360,12 @@ function applyActionCard(
 
     if (validTargetIds.length === 1) {
         const targetId = validTargetIds[0];
+        logEvent(state, {
+            type: "action_played",
+            chooserPlayerId,
+            targetId,
+            card: action,
+        });
         if (action === "freeze") {
             applyFreeze(state, targetId);
             return;
@@ -343,6 +375,11 @@ function applyActionCard(
         return;
     }
 
+    logEvent(state, {
+        type: "target_required",
+        chooserPlayerId,
+        card: action,
+    });
     setPendingChoice(state, {
         chooserPlayerId,
         sourcePlayerId: chooserPlayerId,
@@ -358,9 +395,15 @@ function handleSecondChanceOverflow(state: Flip7State, playerId: string) {
 
     if (validTargetIds.length === 0) {
         state.discardPile.push({ type: "action", action: "second_chance" });
+        logEvent(state, { type: "second_chance_discarded", playerId });
         return;
     }
 
+    logEvent(state, {
+        type: "target_required",
+        chooserPlayerId: playerId,
+        card: "second_chance",
+    });
     setPendingChoice(state, {
         chooserPlayerId: playerId,
         sourcePlayerId: playerId,
@@ -384,17 +427,28 @@ function applyNumberCard(state: Flip7State, player: Flip7Player, card: Extract<F
                 state.discardPile.push(secondChanceCard);
             }
             state.discardPile.push(card);
+            logEvent(state, {
+                type: "second_chance_used",
+                playerId: player.id,
+                value: card.value,
+            });
             return;
         }
 
         player.cards.push(card);
         player.status = "busted";
+        logEvent(state, {
+            type: "busted",
+            playerId: player.id,
+            value: card.value,
+        });
         return;
     }
 
     player.cards.push(card);
 
     if (getUniqueNumberCount(player) >= 7) {
+        logEvent(state, { type: "flip7", playerId: player.id });
         finalizeRound(state, "flip7", { flip7WinnerId: player.id });
     }
 }
@@ -402,7 +456,7 @@ function applyNumberCard(state: Flip7State, player: Flip7Player, card: Extract<F
 function resolveDrawForPlayer(
     state: Flip7State,
     playerId: string,
-    opts?: { deferActionCards?: boolean },
+    opts?: { deferActionCards?: boolean; during?: DrawContext },
 ) {
     const player = getPlayer(state, playerId);
     if (!player || player.status !== "active") return;
@@ -413,6 +467,25 @@ function resolveDrawForPlayer(
         return;
     }
 
+    const drawn: Extract<Flip7LogEvent, { type: "card_drawn" }> = {
+        type: "card_drawn",
+        playerId,
+        card: { ...card },
+        during: opts?.during ?? "hit",
+        kept: false,
+    };
+    logEvent(state, drawn);
+    const before = player.cards.length;
+    applyDrawnCard(state, player, card, opts);
+    drawn.kept = player.cards.length > before;
+}
+
+function applyDrawnCard(
+    state: Flip7State,
+    player: Flip7Player,
+    card: Flip7Card,
+    opts?: { deferActionCards?: boolean },
+) {
     if (card.type === "number") {
         applyNumberCard(state, player, card);
         return;
@@ -470,6 +543,7 @@ function continueFlow(state: Flip7State) {
                 const beforeResult = state.lastResult;
                 resolveDrawForPlayer(state, forced.playerId, {
                     deferActionCards: true,
+                    during: "flip_three",
                 });
 
                 if (isRoundFinished(state)) {
@@ -526,7 +600,7 @@ function continueFlow(state: Flip7State) {
                 continue;
             }
 
-            resolveDrawForPlayer(state, playerId);
+            resolveDrawForPlayer(state, playerId, { during: "deal" });
             if (isRoundFinished(state)) {
                 return;
             }
@@ -609,6 +683,12 @@ function refreshPendingChoice(state: Flip7State) {
         if (validTargetIds.length === 1) {
             const targetPlayer = getPlayer(state, validTargetIds[0]);
             if (targetPlayer) {
+                logEvent(state, {
+                    type: "action_played",
+                    chooserPlayerId: pendingChoice.chooserPlayerId,
+                    targetId: targetPlayer.id,
+                    card: "second_chance",
+                });
                 targetPlayer.cards.push({
                     type: "action",
                     action: "second_chance",
@@ -640,6 +720,12 @@ function refreshPendingChoice(state: Flip7State) {
     ) {
         const targetId = validTargetIds[0];
         state.pendingChoice = null;
+        logEvent(state, {
+            type: "action_played",
+            chooserPlayerId: pendingChoice.chooserPlayerId,
+            targetId,
+            card: pendingChoice.card,
+        });
         if (pendingChoice.card === "freeze") {
             applyFreeze(state, targetId);
         } else {
@@ -695,6 +781,11 @@ function startRound(
         roundNumber: state.roundNumber,
         dealerId: getDealerId(state),
     } as Flip7Result;
+    logEvent(state, {
+        type: "round_started",
+        roundNumber: state.roundNumber,
+        dealerId: getDealerId(state),
+    });
 
     continueFlow(state);
 }
@@ -742,6 +833,8 @@ export function initGame(
             winners: null,
             endedByHost: false,
             shuffleMode,
+            log: [],
+            stepStartSeq: 0,
         };
 
         startRound(state, { advanceDealer: false, resultType: "round_started" });
@@ -754,7 +847,12 @@ export function processAction(
     action: Flip7Action,
     rng?: Rng,
 ): Flip7Result {
-    return withRng(rng, () => processActionInternal(state, action));
+    return withRng(rng, () => {
+        const before = state.log?.at(-1)?.seq ?? 0;
+        const result = processActionInternal(state, action);
+        if (result.type !== "error") state.stepStartSeq = before;
+        return result;
+    });
 }
 
 function processActionInternal(
@@ -793,6 +891,12 @@ function processActionInternal(
         }
 
         state.pendingChoice = null;
+        logEvent(state, {
+            type: "action_played",
+            chooserPlayerId: action.playerId,
+            targetId: action.targetId,
+            card: pendingChoice.card,
+        });
 
         if (pendingChoice.card === "second_chance") {
             const target = getPlayer(state, action.targetId);
@@ -857,6 +961,11 @@ function processActionInternal(
         }
 
         currentPlayer.status = "stayed";
+        logEvent(state, {
+            type: "stayed",
+            playerId: currentPlayer.id,
+            score: getRoundScore(currentPlayer),
+        });
         state.currentPlayerIndex = getNextActivePlayerIndex(
             state,
             currentPlayerIndex,
@@ -888,7 +997,7 @@ function processActionInternal(
         type: "player_hit",
         playerId: action.playerId,
     };
-    resolveDrawForPlayer(state, action.playerId);
+    resolveDrawForPlayer(state, action.playerId, { during: "hit" });
 
     if (isRoundFinished(state) || state.pendingChoice) {
         return state.lastResult ?? {

@@ -126,7 +126,7 @@ export function PerudoStatus(props: {
     return (
         <div
             role="status"
-            class="table-mat space-y-3 border-3 border-ink bg-navy p-3 text-cream shadow-ink"
+            class={`table-mat flex flex-col justify-center space-y-3 border-3 border-ink bg-navy p-3 text-cream shadow-ink ${props.display ? "min-h-[220px]" : "min-h-[160px]"}`}
         >
             <Show
                 when={result() || props.view.phase === "game_over"}

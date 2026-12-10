@@ -1,4 +1,4 @@
-import { getLegalActions } from "./engine";
+import { canShowHand, getLegalActions, getRevealedHoleCards } from "./engine";
 import type {
     PokerActionType,
     PokerEvent,
@@ -19,28 +19,15 @@ export type { PokerPlayerPublicView, PokerPlayerView };
 function getShowdownRevealedCards(
     state: PokerState,
 ): Map<string, PokerPlayerView["myHoleCards"]> {
-    const revealed = new Map<string, PokerPlayerView["myHoleCards"]>();
     if (
         state.street !== "showdown" &&
         state.street !== "hand_over" &&
         state.street !== "tournament_over"
     ) {
-        return revealed;
+        return new Map();
     }
 
-    for (const event of state.eventLog) {
-        if (event.type === "hand_started") break;
-        if (event.type !== "showdown") continue;
-        for (const hand of event.revealedHands ?? []) {
-            revealed.set(
-                hand.playerId,
-                hand.cards.map((card) => ({ ...card })),
-            );
-        }
-        break;
-    }
-
-    return revealed;
+    return getRevealedHoleCards(state.eventLog);
 }
 
 function getMyVisibleHoleCards(
@@ -136,6 +123,7 @@ export function getPlayerView(
         myStatus: me?.status ?? "spectator",
         isSpectator: !me,
         legalActions: actionContext.legalActions,
+        canShowHand: me ? canShowHand(state, me.id) : false,
         callAmount: actionContext.callAmount,
         minBetOrRaise: actionContext.minBetOrRaise,
         maxBet: actionContext.maxBet,

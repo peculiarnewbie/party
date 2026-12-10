@@ -61,6 +61,7 @@ function makeFlip7View(overrides: Partial<Flip7PlayerView>): Flip7PlayerView {
         winners: null,
         endedByHost: false,
         ...overrides,
+        log: overrides.log ?? [],
     };
 }
 

@@ -17,6 +17,7 @@ import type { Dice, ScoringCategory } from "~/game/yahtzee";
 import type { YahtzeeConnection } from "~/game/yahtzee/connection";
 import type { PartyLayout } from "~/components/party-layout-controls";
 import { createActionLock } from "~/game/use-action-lock";
+import { GameToast } from "~/components/game-table/game-toast";
 
 export function YahtzeeRoom(props: {
     roomId: string;
@@ -124,16 +125,10 @@ export function YahtzeeRoom(props: {
             <main
                 class={`mx-auto space-y-4 p-3 pb-6 ${phone() ? "max-w-lg" : "max-w-5xl"}`}
             >
-                <Show when={props.connection.error()}>
-                    {(message) => (
-                        <p
-                            role="alert"
-                            class="border-2 border-tomato bg-cream p-3 text-tomato"
-                        >
-                            {message()}
-                        </p>
-                    )}
-                </Show>
+                <GameToast
+                    message={props.connection.error()}
+                    onDismiss={props.connection.clearError}
+                />
                 <Show
                     when={view()}
                     fallback={
@@ -232,6 +227,17 @@ export function YahtzeeRoom(props: {
                                             )}
                                         </For>
                                     </div>
+                                    <div class="flex min-h-[96px] flex-col justify-center">
+                                    <Show
+                                        when={current().canRoll || canHold()}
+                                        fallback={
+                                            <p class="text-center font-bebas text-lg tracking-wide text-cream/80">
+                                                {current().isMyTurn
+                                                    ? "PICK A SCORE BELOW"
+                                                    : `WATCHING ${name(current().currentPlayerId).toUpperCase()}`}
+                                            </p>
+                                        }
+                                    >
                                     <Show when={current().canRoll}>
                                         <TableButton
                                             class="mt-2 w-full"
@@ -261,8 +267,12 @@ export function YahtzeeRoom(props: {
                                             Tap dice to hold
                                         </p>
                                     </Show>
+                                    </Show>
+                                    </div>
                                 </section>
                             </Show>
+                            <div class="space-y-4">
+                            <div class={`space-y-4 ${current().mode === "lying" && current().phase !== "game_over" ? "min-h-[250px]" : ""}`}>
                             <Show
                                 when={
                                     current().phase !== "game_over"
@@ -338,6 +348,72 @@ export function YahtzeeRoom(props: {
                                     </section>
                                 )}
                             </Show>
+                            <Show when={current().canClaim}>
+                                <section
+                                    class="border-3 border-ink bg-sun p-3 shadow-ink"
+                                    data-testid="yahtzee-claim-panel"
+                                >
+                                    <div class="mb-3 flex items-center justify-between gap-2">
+                                        <h2 class="font-bebas text-xl">
+                                            YOUR CLAIM
+                                        </h2>
+                                        <TableButton
+                                            size="compact"
+                                            onClick={() =>
+                                                setClaimedDice([
+                                                    ...current().dice,
+                                                ] as Dice)
+                                            }
+                                        >
+                                            USE REAL ROLL
+                                        </TableButton>
+                                    </div>
+                                    <div class="flex justify-center gap-1.5">
+                                        <For each={claimedDice()} keyed={false}>
+                                            {(die, index) => (
+                                                <button
+                                                    type="button"
+                                                    aria-label={`Change claimed die ${index + 1}, showing ${die()}`}
+                                                    onClick={() => cycle(index)}
+                                                    class="rounded-lg focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-navy"
+                                                >
+                                                    <TableDie value={die()} />
+                                                </button>
+                                            )}
+                                        </For>
+                                    </div>
+                                    <p class="mt-3 text-center text-sm">
+                                        Tap dice to change · choose a category
+                                        below
+                                    </p>
+                                    <Show when={category()}>
+                                        {(cat) => (
+                                            <TableButton
+                                                class="mt-3 w-full"
+                                                disabled={actionLock.pending()}
+                                                onClick={() =>
+                                                    actionLock.run(() =>
+                                                        props.connection.send({
+                                                            type: "yahtzee:claim",
+                                                            data: {
+                                                                category: cat(),
+                                                                claimedDice:
+                                                                    claimedDice(),
+                                                            },
+                                                        }),
+                                                    )
+                                                }
+                                            >
+                                                SEND CLAIM ·{" "}
+                                                {CATEGORY_LABELS[cat()]} ·{" "}
+                                                {claimScores()[cat()]} PTS
+                                            </TableButton>
+                                        )}
+                                    </Show>
+                                </section>
+                            </Show>
+                            </div>
+                            <div class={current().mode === "lying" && current().phase !== "game_over" ? "min-h-[290px]" : ""}>
                             <Show when={current().lastTurnReveal}>
                                 {(reveal) => (
                                     <section
@@ -449,70 +525,9 @@ export function YahtzeeRoom(props: {
                                     </section>
                                 )}
                             </Show>
-                            <Show when={current().canClaim}>
-                                <section
-                                    class="border-3 border-ink bg-sun p-3 shadow-ink"
-                                    data-testid="yahtzee-claim-panel"
-                                >
-                                    <div class="mb-3 flex items-center justify-between gap-2">
-                                        <h2 class="font-bebas text-xl">
-                                            YOUR CLAIM
-                                        </h2>
-                                        <TableButton
-                                            size="compact"
-                                            onClick={() =>
-                                                setClaimedDice([
-                                                    ...current().dice,
-                                                ] as Dice)
-                                            }
-                                        >
-                                            USE REAL ROLL
-                                        </TableButton>
-                                    </div>
-                                    <div class="flex justify-center gap-1.5">
-                                        <For each={claimedDice()} keyed={false}>
-                                            {(die, index) => (
-                                                <button
-                                                    type="button"
-                                                    aria-label={`Change claimed die ${index + 1}, showing ${die()}`}
-                                                    onClick={() => cycle(index)}
-                                                    class="rounded-lg focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-navy"
-                                                >
-                                                    <TableDie value={die()} />
-                                                </button>
-                                            )}
-                                        </For>
-                                    </div>
-                                    <p class="mt-3 text-center text-sm">
-                                        Tap dice to change · choose a category
-                                        below
-                                    </p>
-                                    <Show when={category()}>
-                                        {(cat) => (
-                                            <TableButton
-                                                class="mt-3 w-full"
-                                                disabled={actionLock.pending()}
-                                                onClick={() =>
-                                                    actionLock.run(() =>
-                                                        props.connection.send({
-                                                            type: "yahtzee:claim",
-                                                            data: {
-                                                                category: cat(),
-                                                                claimedDice:
-                                                                    claimedDice(),
-                                                            },
-                                                        }),
-                                                    )
-                                                }
-                                            >
-                                                SEND CLAIM ·{" "}
-                                                {CATEGORY_LABELS[cat()]} ·{" "}
-                                                {claimScores()[cat()]} PTS
-                                            </TableButton>
-                                        )}
-                                    </Show>
-                                </section>
-                            </Show>
+                            </div>
+                            </div>
+
                             <Show when={current().phase === "game_over"}>
                                 <section
                                     class="border-3 border-ink bg-cream p-4 shadow-ink"

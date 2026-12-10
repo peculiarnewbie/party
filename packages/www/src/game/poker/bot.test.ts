@@ -25,6 +25,7 @@ function makePokerView(overrides: Partial<PokerPlayerView>): PokerPlayerView {
         myStatus: "active",
         isSpectator: false,
         legalActions: ["check", "bet", "fold", "all_in"],
+        canShowHand: false,
         callAmount: 0,
         minBetOrRaise: 20,
         maxBet: 1000,

@@ -614,3 +614,39 @@ describe("endGameByHost", () => {
         expect(result.type).toBe("game_over");
     });
 });
+
+describe("public log", () => {
+    it("logs the losing call with its claim before the game over", () => {
+        const state = initGame(testPlayers, noShuffle);
+        state.players.find((p) => p.id === "p2")!.faceUpCards = [
+            "bat",
+            "bat",
+            "bat",
+        ];
+        state.players[0].hand = ["bat", ...state.players[0].hand];
+
+        processAction(state, {
+            type: "offer_card",
+            playerId: "p1",
+            targetId: "p2",
+            cardIndex: 0,
+            claim: "cockroach",
+        });
+        processAction(state, { type: "call_true", playerId: "p2" });
+
+        const events = (state.log ?? []).map((entry) => entry.event);
+        expect(events.map((event) => event.type).slice(-3)).toEqual([
+            "card_offered",
+            "call_resolved",
+            "game_over",
+        ]);
+        expect(events.at(-2)).toMatchObject({
+            type: "call_resolved",
+            callerId: "p2",
+            offererId: "p1",
+            claim: "cockroach",
+            actualCard: "bat",
+            cardTakerId: "p2",
+        });
+    });
+});

@@ -20,6 +20,7 @@ import type {
 } from "~/game/cheese-thief/connection";
 import type { PartyLayout } from "~/components/party-layout-controls";
 import { createActionLock } from "~/game/use-action-lock";
+import { GameToast } from "~/components/game-table/game-toast";
 
 interface CheeseThiefRoomProps {
     roomId: string;
@@ -97,16 +98,10 @@ export function CheeseThiefRoom(props: CheeseThiefRoomProps) {
                                 </TableButton>
                             </Show>
                         </header>
-                        <Show when={props.connection.error()}>
-                            {(message) => (
-                                <p
-                                    role="alert"
-                                    class="border-2 border-ink bg-cream text-tomato p-3 mb-4 shadow-ink-sm"
-                                >
-                                    {message()}
-                                </p>
-                            )}
-                        </Show>
+                        <GameToast
+                            message={props.connection.error()}
+                            onDismiss={props.connection.clearError}
+                        />
                         <Show when={v().phase !== "reveal"}>
                             <Show
                                 keyed

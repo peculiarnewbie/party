@@ -8,6 +8,7 @@ const EVENT_COLORS: Record<string, string> = {
     player_action: "#5a5040",
     board_dealt: "#1a3a6e",
     showdown: "#c0261a",
+    hand_shown: "#1a3a6e",
     pot_awarded: "#0f766e",
     player_disconnected: "#c0261a",
     player_reconnected: "#0f766e",

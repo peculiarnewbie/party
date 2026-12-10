@@ -355,9 +355,6 @@ test("Cockroach Poker Party phones peek privately before passing while the six-p
             .screenshot({
                 path: testInfo.outputPath("party-collection.png"),
             });
-        await finalReceiver.page
-            .getByText("Show collections", { exact: true })
-            .click();
         const phoneCollection = finalReceiver.page
             .getByTestId("cockroach-poker-board")
             .getByLabel(collectionLabel, { exact: true });

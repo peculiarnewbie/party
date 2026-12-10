@@ -14,6 +14,23 @@ import {
     type RoomRecovery,
 } from "~/game";
 
+const PARTY_CONTROLLER_GAMES: ReadonlySet<GameType> = new Set<GameType>([
+    "poker",
+    "backwards_poker",
+    "blackjack",
+    "flip_7",
+    "perudo",
+    "six_nimmt",
+    "herd",
+    "fun_facts",
+    "cheese_thief",
+    "cockroach_poker",
+    "skull",
+    "spicy",
+    "yahtzee",
+    "go_fish",
+]);
+
 export const RoomLobby: Component<{
     roomId: string;
     playerId: string | null;
@@ -94,6 +111,9 @@ export const RoomLobby: Component<{
         }
     });
 
+    const supportsPartyControls = () =>
+        PARTY_CONTROLLER_GAMES.has(props.selectedGameType);
+
     const handleRenameClick = () => {
         nameBeforeEdit = props.name;
         setIsEditing(true);
@@ -120,7 +140,7 @@ export const RoomLobby: Component<{
             class="min-h-screen grid grid-cols-[2fr_1fr] bg-[#ddd5c4] font-karla overflow-hidden max-sm:grid-cols-1"
         >
             {/* ── Left: content ── */}
-            <div class="pt-12 pr-10 pb-20 pl-12 flex flex-col justify-center min-h-screen relative z-[1] max-sm:px-6 max-sm:py-10">
+            <div class="pt-12 pr-10 pb-20 pl-12 flex flex-col justify-start min-h-screen relative z-[1] max-sm:px-6 max-sm:py-10">
                 <div class="inline-block self-start font-bebas text-[.95rem] tracking-[.18em] bg-[#c0261a] text-[#ddd5c4] px-4 py-1 mb-4">
                     Room Lobby
                 </div>
@@ -140,33 +160,18 @@ export const RoomLobby: Component<{
                     <h2 class="font-bebas text-2xl tracking-wider">
                         Party mode
                     </h2>
-                    <Show
-                        when={
-                            props.onLayoutChange &&
-                            [
-                                "poker",
-                                "backwards_poker",
-                                "blackjack",
-                                "flip_7",
-                                "perudo",
-                                "six_nimmt",
-                                "herd",
-                                "fun_facts",
-                                "cheese_thief",
-                                "cockroach_poker",
-                                "skull",
-                                "spicy",
-                                "yahtzee",
-                                "go_fish",
-                            ].includes(props.selectedGameType)
-                        }
-                    >
-                        <label class="my-3 flex flex-wrap items-center gap-3">
+                    <Show when={props.onLayoutChange}>
+                        <label class="my-3 flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2">
                             Play on this device
                             <select
                                 aria-label="Play on this device"
-                                class="border-2 border-ink bg-cream p-2"
-                                value={props.layout ?? "table"}
+                                class="border-2 border-ink bg-cream p-2 disabled:opacity-60"
+                                disabled={!supportsPartyControls()}
+                                value={
+                                    supportsPartyControls()
+                                        ? (props.layout ?? "table")
+                                        : "table"
+                                }
                                 onChange={(event) =>
                                     props.onLayoutChange?.(
                                         event.currentTarget.value ===
@@ -197,20 +202,6 @@ export const RoomLobby: Component<{
                         and answers on your phones.
                     </p>
                 </div>
-
-                <Show when={props.isHost && props.onGraceChange}>
-                    <details class="mb-6 border-2 border-line p-4">
-                        <summary class="cursor-pointer font-bebas text-xl tracking-wider">
-                            Disconnected player settings
-                        </summary>
-                        <DisconnectGraceSetting
-                            graceSeconds={props.recovery?.graceSeconds}
-                            onChange={(seconds) =>
-                                props.onGraceChange?.(seconds)
-                            }
-                        />
-                    </details>
-                </Show>
 
                 {/* Name input */}
                 <div class="flex gap-2 mb-6">
@@ -301,7 +292,7 @@ export const RoomLobby: Component<{
                             </button>
                         </Show>
                     </div>
-                    <div>
+                    <div class="min-h-[13rem]">
                         <For each={props.players}>
                             {(p) => (
                                 <div class="flex items-center gap-3 py-[.6rem] border-b border-[#b8ae9e] last:border-b-0">
@@ -489,10 +480,25 @@ export const RoomLobby: Component<{
                     </Show>
                 </div>
 
-                <Show when={props.isHost && !startValidation().canStart}>
-                    <div class="mt-3 font-bebas text-[.75rem] tracking-[.18em] text-[#b8ae9e]">
-                        {startValidation().reason?.toUpperCase()}
+                <Show when={props.isHost}>
+                    <div class="mt-3 min-h-[1.25rem] font-bebas text-[.75rem] tracking-[.18em] text-[#b8ae9e]">
+                        {startValidation().canStart
+                            ? ""
+                            : startValidation().reason?.toUpperCase()}
                     </div>
+                </Show>
+                <Show when={props.isHost && props.onGraceChange}>
+                    <details class="mt-6 border-2 border-line p-4">
+                        <summary class="cursor-pointer font-bebas text-xl tracking-wider">
+                            Disconnected player settings
+                        </summary>
+                        <DisconnectGraceSetting
+                            graceSeconds={props.recovery?.graceSeconds}
+                            onChange={(seconds) =>
+                                props.onGraceChange?.(seconds)
+                            }
+                        />
+                    </details>
                 </Show>
             </div>
 

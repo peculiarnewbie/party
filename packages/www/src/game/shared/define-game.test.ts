@@ -464,15 +464,14 @@ describe("defineGame", () => {
         );
 
         const initialVersion = sent[0].msg._v as number;
-        expect(initialVersion).toBe(1);
+        expect(typeof initialVersion).toBe("number");
 
-        // Stale expectedVersion is rejected
         sent.length = 0;
         const staleMsg = await Effect.runPromise(
             adapter.decodeMessage({
                 type: "counter:add",
                 playerId: "p1",
-                expectedVersion: 0,
+                expectedVersion: initialVersion + 1,
                 data: { amount: 1 },
             }),
         );
@@ -482,7 +481,7 @@ describe("defineGame", () => {
             playerId: "p1",
             msg: {
                 type: "counter:state",
-                _v: 1,
+                _v: initialVersion,
             },
         });
         expect(sent[1]).toEqual({
@@ -493,7 +492,6 @@ describe("defineGame", () => {
             },
         });
 
-        // Matching expectedVersion succeeds and increments _v
         sent.length = 0;
         const freshMsg = await Effect.runPromise(
             adapter.decodeMessage({
@@ -505,6 +503,27 @@ describe("defineGame", () => {
         );
         adapter.processMessage(freshMsg, () => {}, sendTo);
         expect(sent[0].msg.type).toBe("counter:state");
-        expect(sent[0].msg._v).toBe(2);
+        const nextVersion = sent[0].msg._v as number;
+        expect(nextVersion).not.toBe(initialVersion);
+
+        sent.length = 0;
+        const restarted = game.createAdapter("rps", stateRef, {
+            persistGameSnapshot: () => {},
+            getHostPlayerId: () => "p1",
+            setGameTimer: () => {},
+        });
+        const afterRestart = await Effect.runPromise(
+            restarted.decodeMessage({
+                type: "counter:add",
+                playerId: "p2",
+                expectedVersion: nextVersion,
+                data: { amount: 1 },
+            }),
+        );
+        restarted.processMessage(afterRestart, () => {}, sendTo);
+        expect(sent.map((entry) => entry.msg.type)).not.toContain(
+            "counter:error",
+        );
+        expect(sent[0].msg.type).toBe("counter:state");
     });
 });

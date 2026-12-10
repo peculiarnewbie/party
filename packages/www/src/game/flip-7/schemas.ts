@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
 import type { SchemaType } from "~/effect/schema-types";
+import { publicLogSchema } from "~/game/shared/public-log";
 import {
     buildGameServerMessageSchema,
     createPlayerViewDecoder,
@@ -156,6 +157,75 @@ export const flip7ResultSchema = Schema.Union([
     }),
 ]);
 
+const flip7DrawContextSchema = Schema.Literals([
+    "deal",
+    "hit",
+    "flip_three",
+] as const);
+export const flip7LogEventSchema = Schema.Union([
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("round_started")),
+        roundNumber: Schema.mutableKey(Schema.Number),
+        dealerId: Schema.mutableKey(Schema.NullOr(Schema.String)),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("card_drawn")),
+        playerId: Schema.mutableKey(Schema.String),
+        card: Schema.mutableKey(flip7CardSchema),
+        during: Schema.mutableKey(flip7DrawContextSchema),
+        kept: Schema.mutableKey(Schema.Boolean),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("busted")),
+        playerId: Schema.mutableKey(Schema.String),
+        value: Schema.mutableKey(Schema.Number),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("second_chance_used")),
+        playerId: Schema.mutableKey(Schema.String),
+        value: Schema.mutableKey(Schema.Number),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("target_required")),
+        chooserPlayerId: Schema.mutableKey(Schema.String),
+        card: Schema.mutableKey(flip7ActionCardTypeSchema),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("action_played")),
+        chooserPlayerId: Schema.mutableKey(Schema.String),
+        targetId: Schema.mutableKey(Schema.String),
+        card: Schema.mutableKey(flip7ActionCardTypeSchema),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("second_chance_discarded")),
+        playerId: Schema.mutableKey(Schema.String),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("stayed")),
+        playerId: Schema.mutableKey(Schema.String),
+        score: Schema.mutableKey(Schema.Number),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("flip7")),
+        playerId: Schema.mutableKey(Schema.String),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("deck_reshuffled")),
+        count: Schema.mutableKey(Schema.Number),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("round_over")),
+        roundNumber: Schema.mutableKey(Schema.Number),
+        endReason: Schema.mutableKey(flip7RoundEndReasonSchema),
+        flip7WinnerId: Schema.mutableKey(Schema.NullOr(Schema.String)),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("game_over")),
+        winners: Schema.mutableKey(Schema.mutable(Schema.Array(Schema.String))),
+        endedByHost: Schema.mutableKey(Schema.Boolean),
+    }),
+]);
+export const flip7LogSchema = publicLogSchema(flip7LogEventSchema);
 export const flip7StateSchema = Schema.Struct({
     hostId: Schema.mutableKey(Schema.String),
     players: Schema.mutableKey(Schema.mutable(Schema.Array(flip7PlayerStateSchema))),
@@ -178,6 +248,8 @@ export const flip7StateSchema = Schema.Struct({
     winners: Schema.mutableKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
     endedByHost: Schema.mutableKey(Schema.Boolean),
     shuffleMode: Schema.mutableKey(flip7ShuffleModeSchema),
+    log: Schema.optionalKey(Schema.mutableKey(flip7LogSchema)),
+    stepStartSeq: Schema.optionalKey(Schema.mutableKey(Schema.Number)),
 });
 
 const flip7CardViewSchema = Schema.Struct({
@@ -226,6 +298,7 @@ export const flip7PlayerViewSchema = Schema.Struct({
     lastRoundResult: Schema.mutableKey(Schema.NullOr(flip7RoundResultSchema)),
     winners: Schema.mutableKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
     endedByHost: Schema.mutableKey(Schema.Boolean),
+    log: Schema.mutableKey(flip7LogSchema),
 });
 
 export const flip7GameOverPayloadSchema = Schema.Struct({
@@ -260,6 +333,8 @@ export type Flip7PlayerInfo = SchemaType<typeof flip7PlayerInfoSchema>;
 export type Flip7TargetChoiceView = SchemaType<typeof flip7TargetChoiceViewSchema>;
 export type Flip7PlayerView = SchemaType<typeof flip7PlayerViewSchema>;
 export type Flip7Result = SchemaType<typeof flip7ResultSchema>;
+export type Flip7LogEvent = SchemaType<typeof flip7LogEventSchema>;
+export type Flip7Log = SchemaType<typeof flip7LogSchema>;
 export type Flip7GameOverPayload = SchemaType<typeof flip7GameOverPayloadSchema>;
 export type Flip7ServerMessage = SchemaType<typeof flip7ServerMessageSchema>;
 

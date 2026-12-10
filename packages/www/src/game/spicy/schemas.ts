@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
 import type { SchemaType } from "~/effect/schema-types";
+import { publicLogSchema } from "~/game/shared/public-log";
 import {
     buildGameServerMessageSchema,
     createPlayerViewDecoder,
@@ -198,7 +199,10 @@ export const spicyStateSchema = Schema.Struct({
         Schema.NullOr(Schema.mutable(Schema.Array(spicyFinalScoreSchema))),
     ),
     lastPublicResult: Schema.mutableKey(Schema.optionalKey(Schema.NullOr(spicyResultSchema))),
+    log: Schema.optionalKey(Schema.mutableKey(publicLogSchema(spicyResultSchema))),
 });
+
+export const spicyLogSchema = publicLogSchema(spicyResultSchema);
 
 export const spicyPlayerViewSchema = Schema.Struct({
     myId: Schema.mutableKey(Schema.String),
@@ -229,6 +233,8 @@ export const spicyPlayerViewSchema = Schema.Struct({
         Schema.NullOr(Schema.mutable(Schema.Array(spicyFinalScoreSchema))),
     ),
     lastPublicResult: Schema.mutableKey(Schema.NullOr(spicyResultSchema)),
+    log: Schema.mutableKey(spicyLogSchema),
+    drawPileCount: Schema.mutableKey(Schema.Number),
 });
 
 export const spicyServerMessageSchema = buildGameServerMessageSchema({
@@ -257,6 +263,7 @@ export type SpicyPlayerInfo = SchemaType<typeof spicyPlayerInfoSchema>;
 export type SpicyStackTopView = SchemaType<typeof spicyStackTopViewSchema>;
 export type SpicyPlayerView = SchemaType<typeof spicyPlayerViewSchema>;
 export type SpicyResult = SchemaType<typeof spicyResultSchema>;
+export type SpicyLog = SchemaType<typeof spicyLogSchema>;
 export type SpicyGameOverPayload = SchemaType<typeof spicyGameOverPayloadSchema>;
 export type SpicyServerMessage = SchemaType<typeof spicyServerMessageSchema>;
 export type SpicySideMessage = Exclude<

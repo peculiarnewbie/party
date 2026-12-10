@@ -36,6 +36,7 @@ export function makeView(overrides: Partial<PokerPlayerView> = {}): PokerPlayerV
         myStatus: "active",
         isSpectator: false,
         legalActions: [],
+        canShowHand: false,
         callAmount: 0,
         minBetOrRaise: null,
         maxBet: 0,

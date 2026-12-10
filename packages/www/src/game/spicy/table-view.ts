@@ -15,6 +15,8 @@ export const spicyTableViewSchema = Schema.Struct({
     endReason: spicyPlayerViewSchema.fields.endReason,
     finalScores: spicyPlayerViewSchema.fields.finalScores,
     lastPublicResult: spicyPlayerViewSchema.fields.lastPublicResult,
+    log: spicyPlayerViewSchema.fields.log,
+    drawPileCount: spicyPlayerViewSchema.fields.drawPileCount,
 });
 
 export type SpicyTableView = typeof spicyTableViewSchema.Type;
@@ -34,6 +36,8 @@ export function spicyTableViewFromPlayer(
         endReason: view.endReason,
         finalScores: view.finalScores,
         lastPublicResult: view.lastPublicResult,
+        log: view.log,
+        drawPileCount: view.drawPileCount,
     };
 }
 
@@ -80,5 +84,10 @@ export function getSpicyTableView(
         endReason: state.endReason,
         finalScores: state.finalScores,
         lastPublicResult: cloneLastPublicResult(lastPublicResult),
+        log: (state.log ?? []).map((entry) => ({
+            seq: entry.seq,
+            event: cloneLastPublicResult(entry.event)!,
+        })),
+        drawPileCount: state.drawPile.length,
     };
 }

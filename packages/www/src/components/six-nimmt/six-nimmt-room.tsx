@@ -7,6 +7,7 @@ import { createActionLock } from "~/game/use-action-lock";
 import { colors, fonts } from "~/styles/tokens.stylex";
 import { SixNimmtBoard } from "./six-nimmt-board";
 import { NumberCard } from "./number-card";
+import { GameToast } from "~/components/game-table/game-toast";
 
 export function SixNimmtRoom(props: {
     connection: SixNimmtConnection;
@@ -267,16 +268,10 @@ export function SixNimmtRoom(props: {
                                     Back to lobby
                                 </TableButton>
                             </Show>
-                            <Show when={props.connection.error()}>
-                                {(message) => (
-                                    <p
-                                        role="alert"
-                                        {...stylex.attrs(styles.error)}
-                                    >
-                                        {message()}
-                                    </p>
-                                )}
-                            </Show>
+                            <GameToast
+                                message={props.connection.error()}
+                                onDismiss={props.connection.clearError}
+                            />
                         </div>
                     </TableLayout>
                 )}

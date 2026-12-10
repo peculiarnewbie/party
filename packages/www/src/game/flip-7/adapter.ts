@@ -14,6 +14,7 @@ import { flip7StateSchema } from "./schemas";
 import { getFlip7TableView } from "./table-view";
 import type { Flip7Action } from "./types";
 import { getPlayerView, type Flip7PlayerView } from "./views";
+import { flip7BotDelayMs } from "./pacing";
 
 function estimateBustProbability(view: Flip7PlayerView): number {
     const me = view.players.find((player) => player.id === view.myId);
@@ -153,6 +154,7 @@ export const flip7Module = defineGame({
                     : undefined,
         };
     },
+    botThinkDelayMs: flip7BotDelayMs,
     publicView: (state) => getFlip7TableView(state),
     toDisplayGame: (pub) => ({ type: "flip_7", view: pub }),
     playerView: (state, playerId, pub) => getPlayerView(state, playerId, pub),

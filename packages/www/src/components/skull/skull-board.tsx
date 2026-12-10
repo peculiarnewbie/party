@@ -48,7 +48,7 @@ export function SkullStatus(props: {
         );
     return (
         <div
-            class="table-mat border-3 border-ink bg-navy p-4 text-cream shadow-ink"
+            class={`table-mat flex flex-col justify-center border-3 border-ink bg-navy p-4 text-cream shadow-ink ${props.display ? "min-h-[200px]" : "min-h-[162px]"}`}
             role="status"
             aria-label={`${SKULL_PHASE_LABELS[props.view.phase]}: ${actor()?.name ?? ""}`}
         >

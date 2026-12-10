@@ -52,10 +52,10 @@ function renderRoom(
 describe("SpicyRoom", () => {
     it("renders header and fresh stack state", () => {
         const view = makeView({ stackTop: null });
-        const { getByText } = renderRoom({ view });
+        const { getByText, getByTestId } = renderRoom({ view });
 
         expect(getByText(/ROOM ROOM1/i)).toBeInTheDocument();
-        expect(getByText(/FRESH STACK/i)).toBeInTheDocument();
+        expect(getByTestId("spicy-board")).toHaveTextContent(/FRESH STACK/i);
     });
 
     it("shows stack top declaration when there is a top card", () => {
@@ -67,9 +67,14 @@ describe("SpicyRoom", () => {
                 stackSize: 2,
             }),
         });
-        const { getByLabelText } = renderRoom({ view });
+        const { getByLabelText, getByTestId } = renderRoom({ view });
 
-        expect(getByLabelText("4 Wasabi", { exact: true })).toBeInTheDocument();
+        expect(
+            getByLabelText("Claim 4 Wasabi", { exact: true }),
+        ).toBeInTheDocument();
+        expect(getByTestId("spicy-claimant")).toHaveTextContent(
+            /BOB CLAIMS 4 WASABI/i,
+        );
     });
 
     it("sends spicy:play_card with selected card and declaration", () => {
@@ -167,10 +172,10 @@ describe("SpicyRoom", () => {
     });
 
     it("reactively updates UI when a new spicy:state message arrives", () => {
-        const { getByText, getByLabelText, connection } = renderRoom({
+        const { getByTestId, getByLabelText, connection } = renderRoom({
             view: makeView({ stackTop: null }),
         });
-        expect(getByText(/FRESH STACK/i)).toBeInTheDocument();
+        expect(getByTestId("spicy-board")).toHaveTextContent(/FRESH STACK/i);
 
         connection.setView(
             makeView({
@@ -182,7 +187,9 @@ describe("SpicyRoom", () => {
         );
         flush();
 
-        expect(getByLabelText("5 Pepper", { exact: true })).toBeInTheDocument();
+        expect(
+            getByLabelText("Claim 5 Pepper", { exact: true }),
+        ).toBeInTheDocument();
     });
 
     it("shows spicy:error message when received", () => {
@@ -228,9 +235,9 @@ describe("SpicyRoom", () => {
             }),
         );
         flush();
-        expect(getByLabelText("7 Pepper", { exact: true })).toHaveTextContent(
-            "7",
-        );
+        expect(
+            getByRole("button", { name: "Select 7 Pepper" }),
+        ).toHaveTextContent("7");
         expect(getByRole("button", { name: "Claim number 9" })).toHaveAttribute(
             "aria-pressed",
             "true",

@@ -77,6 +77,7 @@ export function getPlayerView(
         loserId: tableView?.loserId ?? state.loserId,
         loseReason: tableView?.loseReason ?? state.loseReason,
         lastResult: tableView?.lastResult ?? state.lastResult,
+        log: tableView?.log ?? [...(state.log ?? [])],
         validPassTargets,
         validOfferTargets,
     };

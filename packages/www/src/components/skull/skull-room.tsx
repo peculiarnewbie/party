@@ -10,6 +10,7 @@ import type {
 } from "~/game/skull/connection";
 import type { PartyLayout } from "~/components/party-layout-controls";
 import { createActionLock } from "~/game/use-action-lock";
+import { GameToast } from "~/components/game-table/game-toast";
 
 interface SkullRoomProps {
     roomId: string;
@@ -99,18 +100,12 @@ export function SkullRoom(props: SkullRoomProps) {
                             <SkullStatus
                                 view={skullTableViewFromPlayer(current())}
                             />
-                            <Show when={props.connection.error()}>
-                                {(message) => (
-                                    <p
-                                        role="alert"
-                                        class="border-2 border-ink bg-cream p-3 text-tomato"
-                                    >
-                                        {message()}
-                                    </p>
-                                )}
-                            </Show>
+                            <GameToast
+                                message={props.connection.error()}
+                                onDismiss={props.connection.clearError}
+                            />
                             <Show when={current().phase !== "game_over"}>
-                                <TablePanel class="[--table-panel-padding:12px]">
+                                <TablePanel class="min-h-[226px] [--table-panel-padding:12px]">
                                     <h2 class="mb-3 font-bebas text-xl">
                                         YOUR DISCS
                                     </h2>
@@ -205,6 +200,41 @@ export function SkullRoom(props: SkullRoomProps) {
                                         </div>
                                     </div>
                                 </TablePanel>
+                                <div class="min-h-[236px] space-y-4">
+                                <Show
+                                    when={
+                                        !current().canStartChallenge &&
+                                        !current().canRaiseBid &&
+                                        !current().canPassBid &&
+                                        !current().needsDiscardChoice &&
+                                        !current().canChooseNextStarter &&
+                                        !(
+                                            controller() &&
+                                            current().selectableFlipOwnerIds
+                                                .length > 0
+                                        )
+                                    }
+                                >
+                                    <div class="flex min-h-[236px] flex-col justify-center gap-1 border-2 border-dashed border-ink/40 p-4">
+                                        <p class="font-bebas text-xl tracking-wide">
+                                            {current().currentPlayerId ===
+                                            current().myId
+                                                ? "YOUR MOVE"
+                                                : `WAITING FOR ${(
+                                                      current().players.find(
+                                                          (player) =>
+                                                              player.id ===
+                                                              current()
+                                                                  .currentPlayerId,
+                                                      )?.name ?? "THE TABLE"
+                                                  ).toUpperCase()}`}
+                                        </p>
+                                        <p class="text-sm text-ink/70">
+                                            Your bidding and flip choices
+                                            appear here when it is your turn.
+                                        </p>
+                                    </div>
+                                </Show>
                                 <Show
                                     when={
                                         current().canStartChallenge ||
@@ -389,6 +419,7 @@ export function SkullRoom(props: SkullRoomProps) {
                                         </div>
                                     </TablePanel>
                                 </Show>
+                                </div>
                             </Show>
                             <Show
                                 when={

@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
 import type { SchemaType } from "~/effect/schema-types";
+import { publicLogSchema } from "~/game/shared/public-log";
 import {
     buildGameServerMessageSchemaWithoutGameOver,
     createPlayerViewDecoder,
@@ -68,6 +69,8 @@ export const cockroachPokerResultSchema = Schema.Union([
     Schema.Struct({
         type: Schema.mutableKey(Schema.Literal("call_resolved")),
         callerId: Schema.mutableKey(Schema.String),
+        offererId: Schema.optionalKey(Schema.mutableKey(Schema.String)),
+        claim: Schema.optionalKey(Schema.mutableKey(creatureTypeSchema)),
         calledTrue: Schema.mutableKey(Schema.Boolean),
         wasCorrect: Schema.mutableKey(Schema.Boolean),
         actualCard: Schema.mutableKey(creatureTypeSchema),
@@ -96,7 +99,14 @@ export const cockroachPokerStateSchema = Schema.Struct({
     loserId: Schema.mutableKey(Schema.NullOr(Schema.String)),
     loseReason: Schema.mutableKey(Schema.NullOr(loseReasonSchema)),
     lastResult: Schema.mutableKey(Schema.NullOr(cockroachPokerResultSchema)),
+    log: Schema.optionalKey(
+        Schema.mutableKey(publicLogSchema(cockroachPokerResultSchema)),
+    ),
 });
+
+export const cockroachPokerLogSchema = publicLogSchema(
+    cockroachPokerResultSchema,
+);
 
 const cockroachPokerPlayerInfoSchema = Schema.Struct({
     id: Schema.mutableKey(Schema.String),
@@ -132,6 +142,7 @@ export const cockroachPokerPlayerViewSchema = Schema.Struct({
     loserId: Schema.mutableKey(Schema.NullOr(Schema.String)),
     loseReason: Schema.mutableKey(Schema.NullOr(loseReasonSchema)),
     lastResult: Schema.mutableKey(Schema.NullOr(cockroachPokerResultSchema)),
+    log: Schema.mutableKey(cockroachPokerLogSchema),
     validPassTargets: Schema.mutableKey(
         Schema.mutable(Schema.Array(Schema.String)),
     ),
@@ -164,6 +175,7 @@ export type CockroachPokerPlayerView = SchemaType<
 export type CockroachPokerResult = SchemaType<
     typeof cockroachPokerResultSchema
 >;
+export type CockroachPokerLog = SchemaType<typeof cockroachPokerLogSchema>;
 export type CockroachPokerServerMessage = SchemaType<
     typeof cockroachPokerServerMessageSchema
 >;

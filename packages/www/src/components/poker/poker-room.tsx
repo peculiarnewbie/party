@@ -10,6 +10,7 @@ import {
     Confetti,
     playSfx,
     SoundToggle,
+    TableButton,
     TableCard,
     TableLayout,
 } from "~/components/casino";
@@ -21,6 +22,7 @@ import { OpponentHands } from "./opponent-hands";
 import { PokerFelt } from "./poker-felt";
 import { potResults, winningsByPlayer } from "./hand-events";
 import type { PokerVisibilityMode } from "~/game/poker/views";
+import { GameToast } from "~/components/game-table/game-toast";
 
 function describeHand(cards: Card[], board: Card[]): string | null {
     if (cards.length === 0) return null;
@@ -137,6 +139,15 @@ export const PokerRoom: Component<{
         });
     };
 
+    const canShowHand = () => gameView()?.canShowHand ?? false;
+    const showHand = () => {
+        if (!props.playerId || !canShowHand()) return;
+        props.connection.send({
+            type: "poker:act",
+            data: { type: "show" },
+        });
+    };
+
     const controls = () => (
         <ActionControls
             legalActions={gameView()?.legalActions ?? []}
@@ -154,21 +165,17 @@ export const PokerRoom: Component<{
             waitingFor={
                 gameView()?.actingPlayerId ? actingPlayerName() : undefined
             }
+            canShowHand={!isController() && canShowHand()}
+            onShowHand={showHand}
         />
     );
 
     const errorBanner = () => (
-        <Show when={props.connection.error()}>
-            {(message) => (
-                <div
-                    data-testid="poker-action-error"
-                    role="alert"
-                    class="border-2 border-[#1a1a1a] bg-[#c0261a] px-4 pt-2 pb-1.5 font-bebas tracking-[.12em] text-[#f7f2de] shadow-[4px_4px_0_#1a1a1a] animate-wiggle"
-                >
-                    {message()}
-                </div>
-            )}
-        </Show>
+        <GameToast
+            message={props.connection.error()}
+            onDismiss={props.connection.clearError}
+            testId="poker-action-error"
+        />
     );
 
     return (
@@ -248,6 +255,7 @@ export const PokerRoom: Component<{
                 when={isController()}
                 fallback={
                     <TableLayout
+                        controlsMinHeight={268}
                         table={
                             <div class="w-full h-full min-h-0 relative">
                                 <PokerFelt
@@ -419,6 +427,17 @@ export const PokerRoom: Component<{
                                     ? "Everyone folded"
                                     : myPotResult()?.handLabel}
                             </p>
+                            <Show when={canShowHand()}>
+                                <TableButton
+                                    testId="poker-show-hand-button"
+                                    onClick={showHand}
+                                    tone="navy"
+                                    size="compact"
+                                    class="pointer-events-auto mt-2 w-full"
+                                >
+                                    Show your hand
+                                </TableButton>
+                            </Show>
                         </Show>
                     </div>
                 </div>

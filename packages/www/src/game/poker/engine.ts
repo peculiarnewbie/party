@@ -3,6 +3,7 @@ import type { Card } from "~/assets/card-deck/types";
 import type {
     PokerAction,
     PokerActionResult,
+    PokerActionType,
     PokerEvent,
     PokerEventInput,
     PokerHandValue,
@@ -428,7 +429,7 @@ export function getLegalActions(
     state: PokerState,
     playerId: string,
 ): {
-    legalActions: PokerAction["type"][];
+    legalActions: PokerActionType[];
     callAmount: number;
     minBetOrRaise: number | null;
     maxBet: number;
@@ -444,7 +445,7 @@ export function getLegalActions(
     }
 
     const { player, callAmount, maxBet, minBetOrRaise } = context;
-    const legal = new Set<PokerAction["type"]>();
+    const legal = new Set<PokerActionType>();
 
     legal.add("fold");
     legal.add("all_in");
@@ -1075,11 +1076,79 @@ export function endGameByHost(state: PokerState) {
     });
 }
 
+export function getRevealedHoleCards(
+    eventLog: readonly PokerEvent[],
+): Map<string, Card[]> {
+    const revealed = new Map<string, Card[]>();
+    for (const event of eventLog) {
+        if (event.type === "hand_started") break;
+        if (event.type === "showdown") {
+            for (const hand of event.revealedHands ?? []) {
+                revealed.set(
+                    hand.playerId,
+                    hand.cards.map((card) => ({ ...card })),
+                );
+            }
+        } else if (event.type === "hand_shown") {
+            revealed.set(
+                event.playerId,
+                event.cards.map((card) => ({ ...card })),
+            );
+        }
+    }
+    return revealed;
+}
+
+export function canShowHand(state: PokerState, playerId: string): boolean {
+    if (state.street !== "hand_over") return false;
+    const player = state.players.find((entry) => entry.id === playerId);
+    if (!player || player.holeCards.length === 0) return false;
+
+    let wonUncontested = false;
+    for (const event of state.eventLog) {
+        if (event.type === "hand_started") break;
+        if (event.type === "showdown") return false;
+        if (event.type === "hand_shown" && event.playerId === playerId) {
+            return false;
+        }
+        if (
+            event.type === "pot_awarded" &&
+            event.winnerIds?.length === 1 &&
+            event.winnerIds[0] === playerId
+        ) {
+            wonUncontested = true;
+        }
+    }
+    return wonUncontested;
+}
+
+function showHand(state: PokerState, playerId: string): PokerActionResult {
+    if (!canShowHand(state, playerId)) {
+        return {
+            type: "error",
+            message: "You cannot show your hand right now",
+        };
+    }
+    const player = state.players.find((entry) => entry.id === playerId)!;
+    pushEvent(state, {
+        type: "hand_shown",
+        playerId: player.id,
+        street: state.street,
+        cards: player.holeCards.map((card) => ({ ...card })),
+        message: `${player.name} showed their hand`,
+    });
+    return { type: "ok", stateChanged: true };
+}
+
 export function processAction(
     state: PokerState,
     playerId: string,
     action: PokerAction,
 ): PokerActionResult {
+    if (action.type === "show") {
+        return showHand(state, playerId);
+    }
+
     if (state.street === "tournament_over" || state.street === "hand_over") {
         return {
             type: "error",

@@ -332,4 +332,48 @@ describe("PokerRoom", () => {
         expect(banner).not.toHaveTextContent("Straight");
         expect(banner).toHaveTextContent("+100");
     });
+    it.each(["controller", "table"] as const)(
+        "lets the uncontested winner show their hand in the %s layout",
+        (initialLayout) => {
+            const view = makeView({
+                street: "hand_over",
+                canShowHand: true,
+                players: [
+                    makeSeat({ id: "p1", name: "Alice", status: "active" }),
+                    makeSeat({ id: "p2", name: "Bob", status: "folded" }),
+                ],
+                eventLog: [
+                    makeEvent({
+                        id: 2,
+                        type: "pot_awarded",
+                        message: "Alice won 30 chips uncontested",
+                        amount: 30,
+                        winnerIds: ["p1"],
+                        street: "hand_over",
+                    }),
+                    makeEvent({
+                        id: 1,
+                        type: "hand_started",
+                        message: "Hand 1 started",
+                    }),
+                ],
+            });
+            const { getByTestId, queryByTestId, connection } = renderRoom({
+                view,
+                playerId: "p1",
+                initialLayout,
+            });
+
+            fireEvent.click(getByTestId("poker-show-hand-button"));
+            flush();
+
+            expect(connection.sentMessages).toEqual([
+                { type: "poker:act", data: { type: "show" } },
+            ]);
+
+            connection.setView({ ...view, canShowHand: false });
+            flush();
+            expect(queryByTestId("poker-show-hand-button")).toBeNull();
+        },
+    );
 });
