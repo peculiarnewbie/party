@@ -18,6 +18,7 @@ import type { RpsChoice, BestOf } from "~/game/rps";
 import { getRoundLabel } from "~/game/rps";
 import type { RpsConnection } from "~/game/rps/connection";
 import { createActionLock } from "~/game/use-action-lock";
+import { GameToast } from "~/components/game-table/game-toast";
 
 interface RpsRoomProps {
     roomId: string;
@@ -209,27 +210,23 @@ export const RpsRoom: Component<RpsRoomProps> = (props) => {
                 </div>
             </div>
 
-            <Show when={announcement()}>
-                <div
-                    class="text-center py-2 px-4 animate-fade-in"
-                    style={{ "--fade-key": announcementKey() } as any}
-                >
-                    <span class="font-bebas text-[1.4rem] tracking-[.12em] text-navy border-2 border-ink bg-cream px-3 py-0.5 shadow-[3px_3px_0_#1a1a1a]">
-                        {announcement()}
-                    </span>
-                </div>
-            </Show>
-
-            <Show when={props.connection.error()}>
-                {(message) => (
-                    <p
-                        role="alert"
-                        class="mx-4 mt-2 border-2 border-ink bg-cream px-4 py-2 text-center font-karla text-sm text-tomato shadow-ink-sm"
+            <div class="flex h-12 items-center justify-center px-4">
+                <Show when={announcement()}>
+                    <div
+                        class="text-center animate-fade-in"
+                        style={{ "--fade-key": announcementKey() } as any}
                     >
-                        {message()}
-                    </p>
-                )}
-            </Show>
+                        <span class="font-bebas text-[1.4rem] tracking-[.12em] text-navy border-2 border-ink bg-cream px-3 py-0.5 shadow-[3px_3px_0_#1a1a1a]">
+                            {announcement()}
+                        </span>
+                    </div>
+                </Show>
+            </div>
+
+            <GameToast
+                message={props.connection.error()}
+                onDismiss={props.connection.clearError}
+            />
 
             <div class="flex-1 px-4 py-4 flex flex-col gap-4 overflow-y-auto">
                 <Switch

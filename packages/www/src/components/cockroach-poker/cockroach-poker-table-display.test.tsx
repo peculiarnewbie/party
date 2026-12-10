@@ -24,14 +24,16 @@ describe("Cockroach Poker shared display", () => {
             claim: "fly",
         });
         processAction(game, { type: "peek_card", playerId: "p1" });
-        const { getByText, queryByText, queryByRole, container } = render(
-            () => (
+        const { getByText, getByTestId, queryByText, queryByRole, container } =
+            render(() => (
                 <CockroachPokerTableDisplay
                     view={getCockroachPokerTableView(game)}
                 />
-            ),
+            ));
+        expect(getByTestId("cockroach-poker-claim-bubble")).toHaveTextContent(
+            "Fly",
         );
-        expect(getByText("Fly")).toBeInTheDocument();
+        expect(getByText(/ALICE SAYS/)).toBeInTheDocument();
         expect(queryByText(/Bob has peeked/)).toBeNull();
         expect(container).not.toHaveTextContent("Bat");
         expect(queryByRole("button")).toBeNull();
@@ -53,7 +55,9 @@ describe("Cockroach Poker shared display", () => {
                 view={getCockroachPokerTableView(game)}
             />
         ));
-        expect(getByRole("status")).toHaveAccessibleName(
+        expect(
+            getByRole("status", { name: /^It was a Bat/ }),
+        ).toHaveAccessibleName(
             "It was a Bat. Bob called true and was right. Alice takes the card.",
         );
         expect(getByRole("img", { name: "Correct call" })).toBeInTheDocument();

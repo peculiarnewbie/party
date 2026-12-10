@@ -6,6 +6,7 @@ import {
     type BotTuning,
 } from "~/game/shared/bot-profile";
 import { defineGame } from "~/game/shared/define-game";
+import { appendPublicLog } from "~/game/shared/public-log";
 import { emptyDataSchema } from "~/game/shared/wire-schemas";
 import {
     endGameByHost,
@@ -201,6 +202,7 @@ export const spicyModule = defineGame({
             result.events.at(-1) ??
             null;
         state.lastPublicResult = lastPublicResult;
+        state.log = appendPublicLog(state.log, result.events);
 
         return { ok: true, state };
     },
@@ -211,12 +213,32 @@ export const spicyModule = defineGame({
     onPlayerLeave(state, playerId) {
         const result = removePlayer(state, playerId);
         state.lastPublicResult = result;
+        if (result) state.log = appendPublicLog(state.log, [result]);
         return state;
     },
     onEnd(state) {
         const result = endGameByHost(state);
         state.lastPublicResult = result;
+        state.log = appendPublicLog(state.log, [result]);
         return state;
+    },
+    botThinkDelayMs: (rng, state) => {
+        const last = state.log?.at(-1)?.event;
+        switch (last?.type) {
+            case "challenge_resolved":
+                return 3600 + rng.int(0, 600);
+            case "trophy_awarded":
+            case "worlds_end_revealed":
+                return 4000 + rng.int(0, 500);
+            case "card_played":
+                return last.lastCard
+                    ? 2600 + rng.int(0, 900)
+                    : 2300 + rng.int(0, 900);
+            case "last_card_confirmed":
+                return 1200 + rng.int(0, 500);
+            default:
+                return 1700 + rng.int(0, 700);
+        }
     },
     botAction(view, ctx) {
         if (view.phase === "game_over") {

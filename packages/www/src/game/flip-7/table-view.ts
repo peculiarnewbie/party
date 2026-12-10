@@ -16,6 +16,7 @@ export const flip7TableViewSchema = Schema.Struct({
     lastRoundResult: flip7PlayerViewSchema.fields.lastRoundResult,
     winners: flip7PlayerViewSchema.fields.winners,
     endedByHost: flip7PlayerViewSchema.fields.endedByHost,
+    log: flip7PlayerViewSchema.fields.log,
 });
 
 export type Flip7TableView = typeof flip7TableViewSchema.Type;
@@ -35,5 +36,6 @@ export function getFlip7TableView(state: Flip7State): Flip7TableView {
         lastRoundResult: view.lastRoundResult,
         winners: view.winners,
         endedByHost: view.endedByHost,
+        log: view.log,
     };
 }

@@ -90,11 +90,51 @@ export function Flip7ActionArt(props: {
     );
 }
 
+export const FLIP_7_ACTION_NAMES = {
+    freeze: "Freeze",
+    flip_three: "Flip Three",
+    second_chance: "Second Chance",
+} as const;
+
+export type Flip7CardSize = "mini" | "mat" | "compact" | "normal" | "large";
+
+const CARD_SIZE_CLASS: Record<Flip7CardSize, string> = {
+    mini: "h-[52px] w-[37px]",
+    mat: "h-[52px] w-[37px] sm:h-20 sm:w-14",
+    compact: "h-20 w-14",
+    normal: "h-28 w-20",
+    large: "h-36 w-[103px]",
+};
+
+const CARD_LABEL_CLASS: Record<Flip7CardSize, string> = {
+    mini: "text-2xl",
+    mat: "text-2xl sm:text-3xl",
+    compact: "text-3xl",
+    normal: "text-5xl",
+    large: "text-6xl",
+};
+
+const CARD_ART_CLASS: Record<Flip7CardSize, string> = {
+    mini: "h-9 w-9",
+    mat: "h-9 w-9 sm:h-14 sm:w-14",
+    compact: "h-14 w-14",
+    normal: "h-20 w-20",
+    large: "h-24 w-24",
+};
+
 export function Flip7CardFace(props: {
     card: Flip7CardView;
+    action?: Flip7ActionCardType;
     compact?: boolean;
+    size?: Flip7CardSize;
     index?: number;
+    animate?: boolean;
+    dealFromY?: string;
+    class?: string;
 }) {
+    const size = (): Flip7CardSize =>
+        props.size ?? (props.compact ? "compact" : "normal");
+    const action = () => props.action ?? "second_chance";
     const accent = () =>
         props.card.kind === "number"
             ? "#1a3a6e"
@@ -108,19 +148,19 @@ export function Flip7CardFace(props: {
               ? "BONUS"
               : props.card.kind === "multiplier"
                 ? "DOUBLE"
-                : "SECOND CHANCE";
+                : FLIP_7_ACTION_LABELS[action()];
     return (
         <div
             role="img"
             aria-label={
                 props.card.kind === "action"
-                    ? "Second Chance card"
+                    ? `${FLIP_7_ACTION_NAMES[action()]} card`
                     : `${caption().toLowerCase()} ${props.card.label}`
             }
-            class={`relative shrink-0 overflow-hidden border-2 border-ink bg-cream text-ink shadow-ink-sm animate-deal-in ${props.compact ? "h-20 w-14" : "h-28 w-20"}`}
+            class={`relative shrink-0 overflow-hidden border-2 border-ink bg-cream text-ink shadow-ink-sm ${props.animate === false ? "" : "animate-deal-in"} ${CARD_SIZE_CLASS[size()]} ${props.class ?? ""}`}
             style={{
                 "animation-delay": `${Math.min(props.index ?? 0, 6) * 45}ms`,
-                "--deal-from-y": "-18px",
+                "--deal-from-y": props.dealFromY ?? "-18px",
                 "--deal-rot": "-8deg",
             }}
         >
@@ -197,22 +237,43 @@ export function Flip7CardFace(props: {
                 <Match when={props.card.kind === "action"}>
                     <div class="absolute inset-x-1 top-2 flex justify-center">
                         <Flip7ActionArt
-                            action="second_chance"
-                            class={props.compact ? "h-14 w-14" : "h-20 w-20"}
+                            action={action()}
+                            class={CARD_ART_CLASS[size()]}
                         />
                     </div>
                 </Match>
                 <Match when={props.card.kind !== "action"}>
                     <span
-                        class={`absolute inset-x-0 top-[25%] text-center font-bebas leading-none ${props.compact ? "text-3xl" : "text-5xl"} ${props.card.kind === "number" ? "text-cream" : "text-ink"}`}
+                        class={`absolute inset-x-0 top-[25%] text-center font-bebas leading-none ${CARD_LABEL_CLASS[size()]} ${props.card.kind === "number" ? "text-cream" : "text-ink"}`}
                     >
                         {props.card.label}
                     </span>
                 </Match>
             </Switch>
-            <Show when={props.card.kind !== "number"}>
+            <Show
+                when={
+                    props.card.kind !== "action" &&
+                    (size() === "mini" ||
+                        size() === "mat" ||
+                        size() === "compact")
+                }
+            >
                 <span
-                    class={`absolute inset-x-0 bottom-1 text-center font-bebas tracking-wide ${props.compact ? "text-[7px]" : "text-[9px]"}`}
+                    aria-hidden="true"
+                    class="absolute left-[2px] top-[1px] bg-cream px-px font-bebas text-[11px] leading-none text-ink"
+                >
+                    {props.card.label}
+                </span>
+            </Show>
+            <Show
+                when={
+                    props.card.kind !== "number" &&
+                    size() !== "mini" &&
+                    size() !== "mat"
+                }
+            >
+                <span
+                    class={`absolute inset-x-0 bottom-0.5 text-center font-bebas leading-none tracking-wide ${size() === "mini" ? "text-[6px]" : size() === "compact" ? "text-[7px]" : "text-[9px]"}`}
                 >
                     {caption()}
                 </span>

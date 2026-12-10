@@ -202,3 +202,37 @@ describe("flip 7 finish", () => {
         );
     });
 });
+
+describe("public log", () => {
+    it("logs each dealt card in deal order", () => {
+        const state = initGame(players, "p1", {
+            deck: [n(3), n(5), n(7)],
+            shuffleMode: "none",
+        });
+
+        expect((state.log ?? []).map((entry) => entry.event)).toEqual([
+            { type: "round_started", roundNumber: 1, dealerId: "p1" },
+            { type: "card_drawn", playerId: "p2", card: n(3), during: "deal", kept: true },
+            { type: "card_drawn", playerId: "p3", card: n(5), during: "deal", kept: true },
+            { type: "card_drawn", playerId: "p1", card: n(7), during: "deal", kept: true },
+        ]);
+    });
+
+    it("marks a duplicate absorbed by Second Chance as not kept", () => {
+        const state = initGame(players, "p1", {
+            deck: [n(3), n(1), n(2), action("second_chance"), n(3)],
+            shuffleMode: "none",
+        });
+        processAction(state, { type: "hit", playerId: "p2" });
+        processAction(state, { type: "stay", playerId: "p3" });
+        processAction(state, { type: "stay", playerId: "p1" });
+        processAction(state, { type: "hit", playerId: "p2" });
+
+        const events = (state.log ?? []).map((entry) => entry.event);
+        const draw = events.map((event) => event.type).lastIndexOf("card_drawn");
+        expect(events.slice(draw, draw + 2)).toEqual([
+            { type: "card_drawn", playerId: "p2", card: n(3), during: "hit", kept: false },
+            { type: "second_chance_used", playerId: "p2", value: 3 },
+        ]);
+    });
+});

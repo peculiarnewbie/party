@@ -16,6 +16,7 @@ import type { FunFactsConnection } from "~/game/fun-facts/connection";
 
 import type { PartyLayout } from "~/components/party-layout-controls";
 import { createActionLock } from "~/game/use-action-lock";
+import { GameToast } from "~/components/game-table/game-toast";
 
 interface FunFactsRoomProps {
     initialLayout?: PartyLayout;
@@ -156,7 +157,7 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                                     FUN FACTS
                                 </h1>
                                 <div class="flex flex-wrap items-baseline gap-x-2 font-bebas text-[.75rem] tracking-[.2em] text-[#9a9080]">
-                                    <span class="whitespace-nowrap">
+                                    <span class="max-w-full truncate">
                                         ROOM {props.roomId.toUpperCase()}
                                     </span>
                                     <Show when={v().roundNumber > 0}>
@@ -193,16 +194,10 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                             </div>
                         </div>
 
-                        <Show when={props.connection.error()}>
-                            {(message) => (
-                                <p
-                                    role="alert"
-                                    class="border-2 border-ink bg-cream text-tomato p-3 mb-4 shadow-ink-sm"
-                                >
-                                    {message()}
-                                </p>
-                            )}
-                        </Show>
+                        <GameToast
+                            message={props.connection.error()}
+                            onDismiss={props.connection.clearError}
+                        />
                         <div
                             class={
                                 props.initialLayout === "controller"
@@ -210,7 +205,7 @@ export const FunFactsRoom: Component<FunFactsRoomProps> = (props) => {
                                     : "grid grid-cols-1 md:grid-cols-[1fr_220px] gap-6"
                             }
                         >
-                            <div>
+                            <div class="min-h-[580px]">
                                 <Switch>
                                     <Match when={v().phase === "waiting"}>
                                         <WaitingPhase
@@ -532,6 +527,41 @@ const PlacingPhase: Component<{
                 </h2>
             </div>
 
+            <div class="border-2 border-[#1a1a1a] bg-[#c9c0b0] p-4 shadow-[3px_3px_0_#1a1a1a] mb-4">
+                <div class="font-bebas text-[.7rem] tracking-[.2em] text-[#9a9080] mb-2">
+                    PLACING ORDER
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                    <For each={props.view.placingOrder}>
+                        {(player, i) => {
+                            const isPlaced = () =>
+                                i() < props.view.placedArrows.length ||
+                                (props.view.currentPlacerId !== null &&
+                                    i() <
+                                        props.view.placingOrder.findIndex(
+                                            (p) =>
+                                                p.id ===
+                                                props.view.currentPlacerId,
+                                        ));
+                            const isCurrent = () =>
+                                player.id === props.view.currentPlacerId;
+                            return (
+                                <span
+                                    class={`font-bebas text-[.75rem] tracking-[.1em] px-2 py-0.5 border ${
+                                        isCurrent()
+                                            ? "border-[#1a1a1a] bg-[#1a3a6e] text-[#ddd5c4]"
+                                            : isPlaced()
+                                              ? "border-[#9a9080] bg-[#ddd5c4] text-[#9a9080]"
+                                              : "border-[#1a1a1a] bg-[#ddd5c4] text-[#1a1a1a]"
+                                    }`}
+                                >
+                                    {player.name}
+                                </span>
+                            );
+                        }}
+                    </For>
+                </div>
+            </div>
             <div class="border-2 border-[#1a1a1a] bg-[#c9c0b0] p-5 shadow-[4px_4px_0_#1a1a1a] mb-4">
                 <Show
                     when={props.view.isMyTurn}
@@ -573,14 +603,13 @@ const PlacingPhase: Component<{
                 </div>
 
                 <div class="space-y-0">
-                    <Show when={props.view.isMyTurn}>
-                        <InsertionSlot
-                            position={0}
-                            disabled={props.pending}
-                            label="Before position 1"
-                            onPlace={props.onPlace}
-                        />
-                    </Show>
+                    <InsertionSlot
+                        position={0}
+                        active={props.view.isMyTurn}
+                        disabled={props.pending}
+                        label="Before position 1"
+                        onPlace={props.onPlace}
+                    />
 
                     <For each={props.view.placedArrows}>
                         {(arrow, i) => (
@@ -595,14 +624,13 @@ const PlacingPhase: Component<{
                                     showAnswer={false}
                                     isCorrect={null}
                                 />
-                                <Show when={props.view.isMyTurn}>
-                                    <InsertionSlot
-                                        position={i() + 1}
-                                        disabled={props.pending}
-                                        label={`After position ${i() + 1}${i() + 1 < props.view.placedArrows.length ? ` / before ${i() + 2}` : ""}`}
-                                        onPlace={props.onPlace}
-                                    />
-                                </Show>
+                                <InsertionSlot
+                                    position={i() + 1}
+                                    active={props.view.isMyTurn}
+                                    disabled={props.pending}
+                                    label={`After position ${i() + 1}${i() + 1 < props.view.placedArrows.length ? ` / before ${i() + 2}` : ""}`}
+                                    onPlace={props.onPlace}
+                                />
                             </>
                         )}
                     </For>
@@ -613,60 +641,35 @@ const PlacingPhase: Component<{
                 </div>
             </div>
 
-            <div class="border-2 border-[#1a1a1a] bg-[#c9c0b0] p-4 shadow-[3px_3px_0_#1a1a1a]">
-                <div class="font-bebas text-[.7rem] tracking-[.2em] text-[#9a9080] mb-2">
-                    PLACING ORDER
-                </div>
-                <div class="flex flex-wrap gap-1.5">
-                    <For each={props.view.placingOrder}>
-                        {(player, i) => {
-                            const isPlaced = () =>
-                                i() < props.view.placedArrows.length ||
-                                (props.view.currentPlacerId !== null &&
-                                    i() <
-                                        props.view.placingOrder.findIndex(
-                                            (p) =>
-                                                p.id ===
-                                                props.view.currentPlacerId,
-                                        ));
-                            const isCurrent = () =>
-                                player.id === props.view.currentPlacerId;
-                            return (
-                                <span
-                                    class={`font-bebas text-[.75rem] tracking-[.1em] px-2 py-0.5 border ${
-                                        isCurrent()
-                                            ? "border-[#1a1a1a] bg-[#1a3a6e] text-[#ddd5c4]"
-                                            : isPlaced()
-                                              ? "border-[#9a9080] bg-[#ddd5c4] text-[#9a9080]"
-                                              : "border-[#1a1a1a] bg-[#ddd5c4] text-[#1a1a1a]"
-                                    }`}
-                                >
-                                    {player.name}
-                                </span>
-                            );
-                        }}
-                    </For>
-                </div>
-            </div>
         </div>
     );
 };
 
 const InsertionSlot: Component<{
     position: number;
+    active: boolean;
     disabled?: boolean;
     label: string;
     onPlace: (position: number) => void;
 }> = (props) => {
     return (
-        <button
-            type="button"
-            disabled={props.disabled}
-            onClick={() => props.onPlace(props.position)}
-            class="w-full min-h-12 py-3 my-2 border-2 border-dashed border-[#9a9080] bg-[#ddd5c4] text-[#9a9080] font-bebas text-[.7rem] tracking-[.2em] transition-all duration-100 hover:border-[#1a3a6e] hover:bg-[#e8dccf] hover:text-[#1a3a6e] hover:py-3"
+        <Show
+            when={props.active}
+            fallback={
+                <div aria-hidden="true" class="my-1 flex h-10 items-center">
+                    <span class="h-0 w-full border-t-2 border-dashed border-[#b8ae9e]" />
+                </div>
+            }
         >
-            PLACE HERE · {props.label}
-        </button>
+            <button
+                type="button"
+                disabled={props.disabled}
+                onClick={() => props.onPlace(props.position)}
+                class="my-1 h-10 w-full border-2 border-dashed border-[#9a9080] bg-[#ddd5c4] font-bebas text-[.7rem] tracking-[.2em] text-[#9a9080] transition-colors duration-100 hover:border-[#1a3a6e] hover:bg-[#e8dccf] hover:text-[#1a3a6e]"
+            >
+                PLACE HERE · {props.label}
+            </button>
+        </Show>
     );
 };
 

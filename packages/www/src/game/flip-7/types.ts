@@ -8,6 +8,8 @@ export type {
     Flip7Player,
     Flip7PlayerStatus,
     Flip7Result,
+    Flip7Log,
+    Flip7LogEvent,
     Flip7RoundEndReason,
     Flip7RoundResult,
     Flip7RoundScore,

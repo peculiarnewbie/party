@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import {
     CREATURE_TYPES,
+    cockroachPokerLogSchema,
     cockroachPokerPlayerViewSchema,
     cockroachPokerResultSchema,
 } from "./schemas";
@@ -22,6 +23,7 @@ export const cockroachPokerTableViewSchema = Schema.Struct({
     loserId: Schema.NullOr(Schema.String),
     loseReason: cockroachPokerPlayerViewSchema.fields.loseReason,
     lastResult: Schema.NullOr(cockroachPokerResultSchema),
+    log: cockroachPokerLogSchema,
 });
 
 export type CockroachPokerTableView = typeof cockroachPokerTableViewSchema.Type;
@@ -53,5 +55,9 @@ export function getCockroachPokerTableView(
         loserId: state.loserId,
         loseReason: state.loseReason,
         lastResult: state.lastResult ? { ...state.lastResult } : null,
+        log: (state.log ?? []).map((entry) => ({
+            seq: entry.seq,
+            event: { ...entry.event },
+        })),
     };
 }

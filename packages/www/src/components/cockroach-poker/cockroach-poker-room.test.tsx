@@ -45,10 +45,10 @@ function renderRoom(
 describe("CockroachPokerRoom", () => {
     it("renders COCKROACH POKER header and phase label", () => {
         const view = makeView({ phase: "offering" });
-        const { getByText } = renderRoom({ view });
+        const { getByText, getAllByText } = renderRoom({ view });
 
         expect(getByText("COCKROACH POKER")).toBeInTheDocument();
-        expect(getByText("OFFERING")).toBeInTheDocument();
+        expect(getAllByText("OFFERING").length).toBeGreaterThan(0);
     });
 
     it("shows WatchingPhase copy when it is not my turn", () => {
@@ -57,9 +57,11 @@ describe("CockroachPokerRoom", () => {
             isMyTurn: false,
             activePlayerId: "p2",
         });
-        const { getByText } = renderRoom({ view });
+        const { getByLabelText } = renderRoom({ view });
 
-        expect(getByText("TO OFFER")).toBeInTheDocument();
+        expect(getByLabelText("Your controls")).toHaveTextContent(
+            /WAITING FOR\s*Bob/,
+        );
     });
 
     it("sends cockroach_poker:offer_card with selected card, target, and claim", () => {
@@ -216,7 +218,7 @@ describe("CockroachPokerRoom", () => {
             isHost: true,
         });
 
-        expect(getByText("GAME OVER")).toBeInTheDocument();
+        expect(getByText("RESULTS")).toBeInTheDocument();
         expect(getByText("YOU WIN")).toBeInTheDocument();
         fireEvent.click(getByRole("button", { name: /return to lobby/i }));
         flush();
@@ -224,10 +226,10 @@ describe("CockroachPokerRoom", () => {
     });
 
     it("reactively updates UI on connection view change", () => {
-        const { getByText, connection } = renderRoom({
+        const { getAllByText, connection } = renderRoom({
             view: makeView({ phase: "offering" }),
         });
-        expect(getByText("OFFERING")).toBeInTheDocument();
+        expect(getAllByText("OFFERING").length).toBeGreaterThan(0);
 
         connection.setView(
             makeView({
@@ -239,7 +241,7 @@ describe("CockroachPokerRoom", () => {
         );
         flush();
 
-        expect(getByText("RESPONDING")).toBeInTheDocument();
+        expect(getAllByText("RESPONDING").length).toBeGreaterThan(0);
     });
 
     it("restores the forced pass controls after reconnecting with a private peek", () => {

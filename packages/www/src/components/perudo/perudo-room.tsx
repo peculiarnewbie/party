@@ -10,6 +10,7 @@ import type {
 } from "~/game/perudo/connection";
 import type { FaceValue } from "~/game/perudo/types";
 import { createActionLock } from "~/game/use-action-lock";
+import { GameToast } from "~/components/game-table/game-toast";
 
 interface PerudoRoomProps {
     roomId: string;
@@ -118,16 +119,10 @@ export function PerudoRoom(props: PerudoRoomProps) {
                             </Show>
                         </header>
                         <PerudoStatus view={state()} />
-                        <Show when={props.connection.error()}>
-                            {(message) => (
-                                <p
-                                    role="alert"
-                                    class="border-2 border-tomato bg-cream p-3 text-tomato"
-                                >
-                                    {message()}
-                                </p>
-                            )}
-                        </Show>
+                        <GameToast
+                            message={props.connection.error()}
+                            onDismiss={props.connection.clearError}
+                        />
                         <div
                             class={`grid gap-4 ${phone() ? "" : "lg:grid-cols-[minmax(0,1fr)_340px]"}`}
                         >

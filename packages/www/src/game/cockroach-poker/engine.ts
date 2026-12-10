@@ -5,6 +5,7 @@ import type {
     CreatureType,
 } from "./types";
 import { CREATURE_TYPES } from "./types";
+import { appendPublicLog } from "~/game/shared/public-log";
 
 const CARDS_PER_CREATURE = 8;
 const LOSS_THRESHOLD = 4;
@@ -37,6 +38,14 @@ function hasFourOfAKind(faceUpCards: CreatureType[]): CreatureType | null {
         }
     }
     return null;
+}
+
+function record(
+    state: CockroachPokerState,
+    result: Exclude<CockroachPokerResult, { type: "error" }>,
+) {
+    state.lastResult = result;
+    state.log = appendPublicLog(state.log, [result]);
 }
 
 function getNextPlayer(
@@ -75,6 +84,7 @@ export function initGame(
         loserId: null,
         loseReason: null,
         lastResult: null,
+        log: [],
     };
 }
 
@@ -93,51 +103,54 @@ function resolveCall(
     const taker = state.players.find((p) => p.id === cardTakerId)!;
     taker.faceUpCards.push(chain.cardValue);
 
+    const resolved: CockroachPokerResult = {
+        type: "call_resolved",
+        callerId: chain.currentReceiverId,
+        offererId: chain.currentOffererId,
+        claim: chain.currentClaim,
+        calledTrue,
+        wasCorrect: callerCorrect,
+        actualCard: chain.cardValue,
+        cardTakerId,
+    };
+    state.offerChain = null;
+
     const fourOfAKind = hasFourOfAKind(taker.faceUpCards);
     if (fourOfAKind) {
         state.phase = "game_over";
         state.loserId = cardTakerId;
         state.loseReason = "four_of_a_kind";
-        state.offerChain = null;
+        state.log = appendPublicLog(state.log, [resolved]);
 
         const result: CockroachPokerResult = {
             type: "game_over",
             loserId: cardTakerId,
             reason: "four_of_a_kind",
         };
-        state.lastResult = result;
+        record(state, result);
         return result;
     }
 
-    state.offerChain = null;
     state.activePlayerId = cardTakerId;
 
     if (taker.hand.length === 0) {
         state.phase = "game_over";
         state.loserId = cardTakerId;
         state.loseReason = "empty_hand";
+        state.log = appendPublicLog(state.log, [resolved]);
 
         const result: CockroachPokerResult = {
             type: "game_over",
             loserId: cardTakerId,
             reason: "empty_hand",
         };
-        state.lastResult = result;
+        record(state, result);
         return result;
     }
 
     state.phase = "offering";
-
-    const result: CockroachPokerResult = {
-        type: "call_resolved",
-        callerId: chain.currentReceiverId,
-        calledTrue,
-        wasCorrect: callerCorrect,
-        actualCard: chain.cardValue,
-        cardTakerId,
-    };
-    state.lastResult = result;
-    return result;
+    record(state, resolved);
+    return resolved;
 }
 
 export function processAction(
@@ -192,7 +205,7 @@ export function processAction(
             receiverId: action.targetId,
             claim: action.claim,
         };
-        state.lastResult = result;
+        record(state, result);
         return result;
     }
 
@@ -266,7 +279,7 @@ export function processAction(
             type: "card_peeked",
             playerId: action.playerId,
         };
-        state.lastResult = result;
+        record(state, result);
         return result;
     }
 
@@ -326,7 +339,7 @@ export function processAction(
             newReceiverId: action.targetId,
             newClaim: action.newClaim,
         };
-        state.lastResult = result;
+        record(state, result);
         return result;
     }
 
@@ -426,6 +439,6 @@ export function endGameByHost(
         loserId: state.loserId ?? state.activePlayerId,
         reason: "four_of_a_kind",
     };
-    state.lastResult = result;
+    record(state, result);
     return result;
 }

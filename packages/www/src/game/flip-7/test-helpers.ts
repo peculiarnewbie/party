@@ -48,6 +48,7 @@ export function makeView(
         winners: null,
         endedByHost: false,
         ...overrides,
+        log: overrides.log ?? [],
     };
 }
 

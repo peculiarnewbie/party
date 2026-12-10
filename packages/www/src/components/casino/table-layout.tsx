@@ -4,6 +4,7 @@ import type { JSX } from "@solidjs/web";
 export function TableLayout(props: {
     table: JSX.Element;
     compactTable?: boolean;
+    controlsMinHeight?: number;
     children: JSX.Element;
 }) {
     return (
@@ -17,6 +18,7 @@ export function TableLayout(props: {
                 "--table-action-height": "44px",
                 "--table-action-font": "20px",
                 "--table-panel-padding": "10px",
+                "--table-controls-min": `${props.controlsMinHeight ?? 0}px`,
             }}
         >
             <div
@@ -95,7 +97,10 @@ const styles = stylex.create({
     compactTable: { paddingTop: 4, paddingBottom: 8 },
     controls: {
         minWidth: 0,
-        minHeight: 0,
+        minHeight: {
+            default: "min(var(--table-controls-min), 60dvh)",
+            "@media (min-aspect-ratio: 18001/9000) and (min-width: 900px)": 0,
+        },
         maxHeight: {
             default: "60dvh",
             "@media (min-aspect-ratio: 18001/9000) and (min-width: 900px)":

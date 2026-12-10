@@ -169,6 +169,12 @@ export const cockroachPokerModule = defineGame({
     stateSchema: cockroachPokerStateSchema,
     actions: cockroachPokerActions,
     staleGuard: true,
+    botThinkDelayMs: (rng, state) => {
+        const last = state.log?.at(-1)?.event;
+        if (last?.type === "call_resolved") return 3400 + rng.int(0, 600);
+        if (last?.type === "card_peeked") return 1500 + rng.int(0, 500);
+        return 1700 + rng.int(0, 900);
+    },
     init: (players, ctx) =>
         initGame([...players], (items) => ctx.rng.shuffle(items)),
     reduce: (state, action, ctx) => {

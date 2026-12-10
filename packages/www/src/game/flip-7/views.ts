@@ -130,6 +130,7 @@ export function getPlayerView(
             lastRoundResult: publicView.lastRoundResult,
             winners: publicView.winners,
             endedByHost: publicView.endedByHost,
+            log: publicView.log,
         };
     }
 
@@ -189,5 +190,9 @@ export function getPlayerView(
         lastRoundResult: state.lastRoundResult,
         winners: state.winners ? [...state.winners] : null,
         endedByHost: state.endedByHost,
+        log: (state.log ?? []).map((entry) => ({
+            seq: entry.seq,
+            event: structuredClone(entry.event),
+        })),
     };
 }

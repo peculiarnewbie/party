@@ -10,6 +10,7 @@ import type { Rank } from "~/assets/card-deck/types";
 import type { GoFishConnection } from "~/game/go-fish/connection";
 import { createActionLock } from "~/game/use-action-lock";
 import type { PartyLayout } from "~/components/party-layout-controls";
+import { GameToast } from "~/components/game-table/game-toast";
 
 export function GoFishRoom(props: {
     roomId: string;
@@ -139,10 +140,10 @@ export function GoFishRoom(props: {
             data-layout={phone() ? "controller" : "table"}
             class={`${phone() ? "min-h-dvh" : "h-dvh min-h-0"} paper flex flex-col font-karla text-ink`}
         >
-            <header class="flex flex-wrap items-center justify-between gap-2 border-b-3 border-ink bg-kraft px-3 py-2">
-                <h1 class="font-bebas text-2xl">GO FISH</h1>
+            <header class="flex h-12 items-center justify-between gap-2 border-b-3 border-ink bg-kraft px-3">
+                <h1 class="shrink-0 font-bebas text-2xl">GO FISH</h1>
                 <span
-                    class={`font-bebas text-lg ${myTurn() ? "text-tomato" : "text-ink"}`}
+                    class={`min-w-0 truncate font-bebas text-lg ${myTurn() ? "text-tomato" : "text-ink"}`}
                 >
                     {!view()
                         ? "LOADING…"
@@ -163,16 +164,10 @@ export function GoFishRoom(props: {
                     </TableButton>
                 </Show>
             </header>
-            <Show when={props.connection.error()}>
-                {(message) => (
-                    <p
-                        role="alert"
-                        class="m-3 border-2 border-tomato bg-cream p-3 text-tomato"
-                    >
-                        {message()}
-                    </p>
-                )}
-            </Show>
+            <GameToast
+                message={props.connection.error()}
+                onDismiss={props.connection.clearError}
+            />
             <Show
                 when={view() && !view()!.gameOver}
                 fallback={
@@ -251,16 +246,15 @@ export function GoFishRoom(props: {
                     when={phone()}
                     fallback={
                         <>
-                            <Show when={view()?.lastAction}>
-                                <div class="mx-auto w-full max-w-3xl px-3 pt-3">
-                                    <Show when={view()}>
-                                        {(current) => (
-                                            <GoFishStatus view={current()} />
-                                        )}
-                                    </Show>
-                                </div>
-                            </Show>
+                            <div class="mx-auto w-full max-w-3xl px-3 pt-3">
+                                <Show when={view()}>
+                                    {(current) => (
+                                        <GoFishStatus view={current()} />
+                                    )}
+                                </Show>
+                            </div>
                             <TableLayout
+                                controlsMinHeight={396}
                                 table={
                                     <GoFishFelt
                                         fit

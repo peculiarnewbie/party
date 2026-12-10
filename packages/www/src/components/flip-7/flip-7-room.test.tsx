@@ -90,13 +90,17 @@ describe("Flip7Room", () => {
             targetScore: 200,
             phase: "turn",
         });
-        const { getByText } = renderRoom({ view });
+        const { getByText, getByLabelText, getByTestId } = renderRoom({ view });
 
         expect(getByText(/ROUND 2/i)).toBeInTheDocument();
         expect(getByText(/TARGET 200/i)).toBeInTheDocument();
-        expect(getByText("45")).toBeInTheDocument();
-        expect(getByText("8")).toBeInTheDocument();
-        expect(getByText("TURN")).toBeInTheDocument();
+        expect(getByLabelText("45 cards left in the deck")).toHaveTextContent(
+            "DECK 45",
+        );
+        expect(getByLabelText("8 cards in the discard pile")).toHaveTextContent(
+            "DISCARD 8",
+        );
+        expect(getByTestId("flip-7-board")).toHaveTextContent(/TURN/);
     });
 
     it("shows HIT/STAY buttons when it is my turn and I can hit", () => {
@@ -216,7 +220,7 @@ describe("Flip7Room", () => {
         });
         const { getAllByText } = renderRoom({ view });
         expect(getAllByText("Alice").length).toBeGreaterThan(0);
-        expect(getAllByText("42").length).toBeGreaterThan(0);
+        expect(getAllByText("TOTAL 42").length).toBeGreaterThan(0);
         expect(getAllByText("5").length).toBeGreaterThan(0);
         expect(getAllByText("7").length).toBeGreaterThan(0);
     });

@@ -26,6 +26,7 @@ import {
 } from "~/components/casino";
 import { MIN_BET, MAX_BET } from "~/game/blackjack";
 import type { BlackjackConnection } from "~/game/blackjack/connection";
+import { GameToast } from "~/components/game-table/game-toast";
 
 interface BlackjackRoomProps {
     roomId: string;
@@ -595,21 +596,16 @@ export const BlackjackRoom: Component<BlackjackRoomProps> = (props) => {
                 )}
             </Show>
 
-            <Show when={props.connection.error()}>
-                {(message) => (
-                    <p
-                        role="alert"
-                        class="mx-3 mt-3 border-2 border-[#1a1a1a] bg-[#c0261a] px-4 pt-2 pb-1.5 text-center font-bebas tracking-[.12em] text-[#f7f2de] shadow-[4px_4px_0_#1a1a1a]"
-                    >
-                        {message()}
-                    </p>
-                )}
-            </Show>
+            <GameToast
+                message={props.connection.error()}
+                onDismiss={props.connection.clearError}
+            />
 
             <Show
                 when={isController()}
                 fallback={
                     <TableLayout
+                        controlsMinHeight={332}
                         table={
                             <Show when={gameView()}>
                                 {(view) => (

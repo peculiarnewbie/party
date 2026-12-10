@@ -22,6 +22,7 @@ import { OpponentHands } from "./opponent-hands";
 import { PokerFelt } from "./poker-felt";
 import { potResults, winningsByPlayer } from "./hand-events";
 import type { PokerVisibilityMode } from "~/game/poker/views";
+import { GameToast } from "~/components/game-table/game-toast";
 
 function describeHand(cards: Card[], board: Card[]): string | null {
     if (cards.length === 0) return null;
@@ -170,17 +171,11 @@ export const PokerRoom: Component<{
     );
 
     const errorBanner = () => (
-        <Show when={props.connection.error()}>
-            {(message) => (
-                <div
-                    data-testid="poker-action-error"
-                    role="alert"
-                    class="border-2 border-[#1a1a1a] bg-[#c0261a] px-4 pt-2 pb-1.5 font-bebas tracking-[.12em] text-[#f7f2de] shadow-[4px_4px_0_#1a1a1a] animate-wiggle"
-                >
-                    {message()}
-                </div>
-            )}
-        </Show>
+        <GameToast
+            message={props.connection.error()}
+            onDismiss={props.connection.clearError}
+            testId="poker-action-error"
+        />
     );
 
     return (
@@ -260,6 +255,7 @@ export const PokerRoom: Component<{
                 when={isController()}
                 fallback={
                     <TableLayout
+                        controlsMinHeight={268}
                         table={
                             <div class="w-full h-full min-h-0 relative">
                                 <PokerFelt

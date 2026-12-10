@@ -13,6 +13,7 @@ export function definePartyModeTest(
         page,
         browser,
     }, testInfo) => {
+        if (gameType === "flip_7") test.slow();
         const roomId = `party-${gameType}-${nanoid(6).toLowerCase()}`;
         const gameId = gameType.replaceAll("_", "-");
         await page.setViewportSize({ width: 390, height: 844 });

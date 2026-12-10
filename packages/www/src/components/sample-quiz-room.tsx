@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 import type { Component } from "solid-js";
 import type { QuizConnection } from "~/game/quiz/connection";
 import type { QuizPlayer } from "~/game/quiz/schemas";
+import { GameToast } from "~/components/game-table/game-toast";
 
 type PlayerAnswer = {
     player: QuizPlayer;
@@ -134,13 +135,10 @@ export const SampleQuizRoom: Component<{
                         </button>
                     </div>
                 </Show>
-                <Show when={props.connection.error()}>
-                    {(message) => (
-                        <p role="alert" class="mb-6 border-2 border-[#c0261a] bg-[#ddd5c4] p-3 text-[#c0261a]">
-                            {message()}
-                        </p>
-                    )}
-                </Show>
+                <GameToast
+                    message={props.connection.error()}
+                    onDismiss={props.connection.clearError}
+                />
                 <div data-testid="quiz-round-label" class="inline-block self-start font-bebas text-[.95rem] tracking-[.18em] bg-[#1a3a6e] text-[#ddd5c4] px-4 py-1 mb-6">
                     Round 1
                 </div>

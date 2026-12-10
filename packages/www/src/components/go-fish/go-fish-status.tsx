@@ -61,7 +61,7 @@ export function GoFishStatus(props: { view: GoFishTableView }) {
     return (
         <section
             data-testid="go-fish-status"
-            class="table-mat flex flex-wrap items-center justify-center gap-3 border-3 border-ink bg-navy p-3 text-cream shadow-ink"
+            class="table-mat flex min-h-[156px] flex-wrap content-center items-center justify-center gap-3 border-3 border-ink bg-navy p-3 text-cream shadow-ink"
         >
             <Show
                 when={request()}

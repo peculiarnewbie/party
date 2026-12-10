@@ -60,5 +60,6 @@ export function makeView(
             overrides.validOfferTargets ??
             players.filter((p) => p.id !== "p1").map((p) => p.id),
         ...overrides,
+        log: overrides.log ?? [],
     };
 }

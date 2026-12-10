@@ -14,6 +14,7 @@ import type { HerdConnection } from "~/game/herd/connection";
 
 import type { PartyLayout } from "~/components/party-layout-controls";
 import { createActionLock } from "~/game/use-action-lock";
+import { GameToast } from "~/components/game-table/game-toast";
 
 interface HerdRoomProps {
     initialLayout?: PartyLayout;
@@ -157,16 +158,10 @@ export const HerdRoom: Component<HerdRoomProps> = (props) => {
                             </Show>
                         </div>
 
-                        <Show when={props.connection.error()}>
-                            {(message) => (
-                                <p
-                                    role="alert"
-                                    class="border-2 border-ink bg-cream text-tomato p-3 mb-4 shadow-ink-sm"
-                                >
-                                    {message()}
-                                </p>
-                            )}
-                        </Show>
+                        <GameToast
+                            message={props.connection.error()}
+                            onDismiss={props.connection.clearError}
+                        />
                         <div
                             class={
                                 props.initialLayout === "controller"
@@ -174,7 +169,7 @@ export const HerdRoom: Component<HerdRoomProps> = (props) => {
                                     : "grid grid-cols-1 md:grid-cols-[1fr_240px] gap-6"
                             }
                         >
-                            <div>
+                            <div class="min-h-[440px]">
                                 <Switch>
                                     <Match when={v().phase === "waiting"}>
                                         <WaitingPhase

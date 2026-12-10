@@ -27,6 +27,8 @@
         "bench:micro": "vitest bench --config vitest.bench.config.ts --run"
     },
     "dependencies": {
+        "@fontsource/bebas-neue": "^5.3.1",
+        "@fontsource/karla": "^5.3.1",
         "@party/effect-utils": "workspace:*",
         "@solidjs/web": "2.0.5",
         "@stylexjs/stylex": "0.19.2",

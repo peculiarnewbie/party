@@ -67,8 +67,8 @@ describe("GoFishRoom", () => {
                 makeSeat({ id: "p2", name: "Bob" }),
             ],
         });
-        const { getByText } = renderRoom({ view, playerId: "p1" });
-        expect(getByText(/BOB'S TURN/i)).toBeInTheDocument();
+        const { getByText, getByTestId } = renderRoom({ view, playerId: "p1" });
+        expect(getByTestId("go-fish-status")).toHaveTextContent(/BOB'S TURN/i);
         expect(getByText(/WAITING FOR BOB/i)).toBeInTheDocument();
     });
 

@@ -105,5 +105,7 @@ export function makeView(
         finalScores: null as SpicyFinalScore[] | null,
         lastPublicResult: null as SpicyResult | null,
         ...overrides,
+        log: overrides.log ?? [],
+        drawPileCount: overrides.drawPileCount ?? 60,
     };
 }

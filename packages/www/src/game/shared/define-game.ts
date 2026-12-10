@@ -179,7 +179,9 @@ export interface DefineGameSpec<
         view: NoInfer<TPlayerView>,
         ctx: DefineGameBotContext,
     ) => NoInfer<ActionUnion<TActions>> | null;
-    botThinkDelayMs?: number | ((rng: Rng) => number);
+    botThinkDelayMs?:
+        | number
+        | ((rng: Rng, state: NoInfer<SchemaType<TStateSchema>>) => number);
     capabilities?: DefineGameCapabilities<
         NoInfer<SchemaType<TStateSchema>>,
         TEffect,
@@ -214,7 +216,17 @@ interface DecodedActionMessage<TActions extends ActionMap> {
 }
 
 const STALE_VERSION_ERROR = "The turn has changed. Choose again.";
-const DEFAULT_BOT_THINK_DELAY_MS = 650;
+const DEFAULT_BOT_THINK_DELAY_MS = 1100;
+
+export function fingerprintState(state: unknown): number {
+    const json = JSON.stringify(state) ?? "";
+    let hash = 2166136261;
+    for (let index = 0; index < json.length; index++) {
+        hash ^= json.charCodeAt(index);
+        hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+}
 
 function isDefineGameResult<TState, TEffect, TGameOver>(
     value: unknown,
@@ -314,7 +326,6 @@ export function defineGame<
     ): GameAdapter<DecodedActionMessage<TActions>> => {
         const resolvedGameType = gameType as GameType;
         const rng = spec.createRng ? spec.createRng() : createRng();
-        let stateVersion = 0;
         let cancelTickTimer: (() => void) | null = null;
         let cancelBotTimer: (() => void) | null = null;
         let knownBotIds: string[] = [];
@@ -330,11 +341,17 @@ export function defineGame<
 
         const getHostId = () => adapterCtx?.getHostPlayerId() ?? null;
 
-        const encodeStateMessage = (view: TPlayerView): string =>
+        const stateVersionOf = (state: TState): number | null =>
+            spec.staleGuard ? fingerprintState(state) : null;
+
+        const encodeStateMessage = (
+            view: TPlayerView,
+            version: number | null,
+        ): string =>
             JSON.stringify(
-                spec.staleGuard
-                    ? { type: stateType, data: view, _v: stateVersion }
-                    : { type: stateType, data: view },
+                version === null
+                    ? { type: stateType, data: view }
+                    : { type: stateType, data: view, _v: version },
             );
 
         const sendError = (
@@ -355,6 +372,7 @@ export function defineGame<
                 adapterCtx?.getBotPlayerIds?.() ?? knownBotIds,
             );
             const isConnected = adapterCtx?.isPlayerConnected;
+            const version = stateVersionOf(state);
 
             for (const playerId of resolvePlayerIds(state)) {
                 if (botSet.has(playerId)) {
@@ -367,7 +385,7 @@ export function defineGame<
                     gameType: resolvedGameType,
                     isHost: hostId === playerId,
                 });
-                sendTo(playerId, encodeStateMessage(view));
+                sendTo(playerId, encodeStateMessage(view, version));
             }
         };
 
@@ -464,7 +482,7 @@ export function defineGame<
 
             const baseDelayMs =
                 typeof spec.botThinkDelayMs === "function"
-                    ? spec.botThinkDelayMs(rng)
+                    ? spec.botThinkDelayMs(rng, state)
                     : (spec.botThinkDelayMs ?? DEFAULT_BOT_THINK_DELAY_MS);
             const delayMs = Math.round(
                 baseDelayMs * pending.profile.tuning.thinkDelayScale,
@@ -504,7 +522,6 @@ export function defineGame<
             }
 
             stateRef.current = result.state;
-            stateVersion += 1;
 
             if (result.effects) {
                 for (const effect of result.effects) {
@@ -579,10 +596,11 @@ export function defineGame<
                 const state = stateRef.current as TState | null;
                 if (!state) return;
 
+                const currentVersion = stateVersionOf(state);
                 if (
-                    spec.staleGuard &&
+                    currentVersion !== null &&
                     message.expectedVersion !== undefined &&
-                    message.expectedVersion !== stateVersion
+                    message.expectedVersion !== currentVersion
                 ) {
                     const pub = computePublicView(state, resolvedGameType);
                     const currentHostId = getHostId();
@@ -590,7 +608,10 @@ export function defineGame<
                         gameType: resolvedGameType,
                         isHost: currentHostId === message.playerId,
                     });
-                    sendTo(message.playerId, encodeStateMessage(view));
+                    sendTo(
+                        message.playerId,
+                        encodeStateMessage(view, currentVersion),
+                    );
                     sendError(message.playerId, STALE_VERSION_ERROR, sendTo);
                     return;
                 }
@@ -614,7 +635,7 @@ export function defineGame<
                     gameType: resolvedGameType,
                     isHost: hostId === playerId,
                 });
-                sendTo(playerId, encodeStateMessage(view));
+                sendTo(playerId, encodeStateMessage(view, stateVersionOf(state)));
             },
 
             initGame(players, hostId, _broadcast, sendTo) {
@@ -635,7 +656,6 @@ export function defineGame<
                     rng,
                 });
                 stateRef.current = initial;
-                stateVersion += 1;
                 sendStateToAll(initial, sendTo);
                 armTickTimer(initial);
                 armBotTimer(initial);
