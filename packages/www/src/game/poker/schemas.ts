@@ -96,6 +96,14 @@ export const pokerEventSchema = Schema.Union([
     }),
     Schema.Struct({
         id: Schema.mutableKey(Schema.Number),
+        type: Schema.mutableKey(Schema.Literal("hand_shown")),
+        message: Schema.mutableKey(Schema.String),
+        playerId: Schema.mutableKey(Schema.String),
+        cards: Schema.mutableKey(Schema.mutable(Schema.Array(cardSchema))),
+        street: Schema.mutableKey(pokerStreetSchema),
+    }),
+    Schema.Struct({
+        id: Schema.mutableKey(Schema.Number),
         type: Schema.mutableKey(Schema.Literal("pot_awarded")),
         message: Schema.mutableKey(Schema.String),
         amount: Schema.optionalKey(Schema.mutableKey(Schema.Number)),
@@ -166,6 +174,7 @@ export const pokerPlayerViewSchema = Schema.Struct({
     legalActions: Schema.mutableKey(
         Schema.mutable(Schema.Array(pokerActionTypeSchema)),
     ),
+    canShowHand: Schema.mutableKey(Schema.Boolean),
     callAmount: Schema.mutableKey(Schema.Number),
     minBetOrRaise: Schema.mutableKey(Schema.NullOr(Schema.Number)),
     maxBet: Schema.mutableKey(Schema.Number),
@@ -261,6 +270,9 @@ export const pokerActionSchema = Schema.Union([
     }),
     Schema.Struct({
         type: Schema.mutableKey(Schema.Literal("all_in")),
+    }),
+    Schema.Struct({
+        type: Schema.mutableKey(Schema.Literal("show")),
     }),
 ]);
 

@@ -19,6 +19,8 @@ export const ActionControls: Component<{
     pot?: number;
     committed?: number;
     waitingFor?: string;
+    canShowHand?: boolean;
+    onShowHand?: () => void;
 }> = (props) => {
     const hasAction = (type: PokerActionType) =>
         props.legalActions.includes(type);
@@ -142,6 +144,20 @@ export const ActionControls: Component<{
                         </div>
                     </Show>
                 </div>
+
+                <Show when={props.canShowHand && props.onShowHand}>
+                    {(onShowHand) => (
+                        <TableButton
+                            testId="poker-show-hand-button"
+                            onClick={onShowHand()}
+                            tone="sun"
+                            size="compact"
+                            class="w-full mb-2"
+                        >
+                            Show your hand
+                        </TableButton>
+                    )}
+                </Show>
 
                 <div class="grid grid-cols-3 gap-2.5">
                     <TableButton

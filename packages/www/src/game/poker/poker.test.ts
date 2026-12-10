@@ -13,6 +13,7 @@ import {
     startNextHand,
 } from "./engine";
 import { getPlayerView } from "./views";
+import { getPokerTableView } from "./table-view";
 import { pokerModule } from "./adapter";
 import type { Card } from "~/assets/card-deck/types";
 import type { PokerPlayer, PokerState } from "./types";
@@ -205,6 +206,78 @@ describe("poker actions", () => {
         expect(result).toEqual({ type: "ok", stateChanged: true });
         expect(state.street).toBe("hand_over");
         expect(state.players[1].stack).toBe(1010);
+    });
+
+    it("lets the uncontested winner show their hand once", () => {
+        const state = initGame(
+            [
+                { id: "a", name: "Alice" },
+                { id: "b", name: "Bob" },
+                { id: "c", name: "Cara" },
+            ],
+            noShuffle,
+        );
+        expect(getPlayerView(state, "b").canShowHand).toBe(false);
+        expect(processAction(state, "b", { type: "show" }).type).toBe("error");
+
+        expect(processAction(state, "a", { type: "fold" }).type).toBe("ok");
+        expect(processAction(state, "b", { type: "call" }).type).toBe("ok");
+        expect(processAction(state, "c", { type: "raise", amount: 60 }).type).toBe("ok");
+        expect(processAction(state, "b", { type: "fold" }).type).toBe("ok");
+        expect(state.street).toBe("hand_over");
+
+        expect(getPlayerView(state, "c").canShowHand).toBe(true);
+        expect(getPlayerView(state, "a").canShowHand).toBe(false);
+        expect(getPlayerView(state, "b").canShowHand).toBe(false);
+        expect(processAction(state, "b", { type: "show" }).type).toBe("error");
+        expect(getPokerTableView(state).players[2].visibleHoleCards).toEqual([]);
+
+        const caraCards = state.players[2].holeCards.map((card) => ({ ...card }));
+        expect(processAction(state, "c", { type: "show" })).toEqual({
+            type: "ok",
+            stateChanged: true,
+        });
+        expect(state.eventLog[0]).toMatchObject({
+            type: "hand_shown",
+            playerId: "c",
+            cards: caraCards,
+        });
+
+        const viewForAlice = getPlayerView(state, "a");
+        expect(viewForAlice.players[2].visibleHoleCards).toEqual(caraCards);
+        expect(viewForAlice.players[1].visibleHoleCards).toEqual([]);
+        expect(getPlayerView(state, "c", "backwards").myHoleCards).toEqual(
+            caraCards,
+        );
+        expect(getPokerTableView(state).players[2].visibleHoleCards).toEqual(
+            caraCards,
+        );
+        expect(getPokerTableView(state).players[1].visibleHoleCards).toEqual([]);
+
+        expect(getPlayerView(state, "c").canShowHand).toBe(false);
+        expect(processAction(state, "c", { type: "show" }).type).toBe("error");
+
+        startNextHand(state, noShuffle);
+        expect(getPokerTableView(state).players[2].visibleHoleCards).toEqual([]);
+        expect(getPlayerView(state, "a").players[2].visibleHoleCards).toEqual([]);
+    });
+
+    it("does not offer showing a hand after a showdown", () => {
+        const state = initGame(
+            [
+                { id: "a", name: "Alice" },
+                { id: "b", name: "Bob" },
+            ],
+            noShuffle,
+        );
+        for (let turn = 0; turn < 10 && state.actingPlayerIndex !== null; turn++) {
+            const player = state.players[state.actingPlayerIndex];
+            processAction(state, player.id, { type: "all_in" });
+        }
+
+        expect(["hand_over", "tournament_over"]).toContain(state.street);
+        expect(getPlayerView(state, "a").canShowHand).toBe(false);
+        expect(getPlayerView(state, "b").canShowHand).toBe(false);
     });
 
     it("does not reopen betting after a short all-in raise", () => {

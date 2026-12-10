@@ -10,6 +10,7 @@ import {
     Confetti,
     playSfx,
     SoundToggle,
+    TableButton,
     TableCard,
     TableLayout,
 } from "~/components/casino";
@@ -137,6 +138,15 @@ export const PokerRoom: Component<{
         });
     };
 
+    const canShowHand = () => gameView()?.canShowHand ?? false;
+    const showHand = () => {
+        if (!props.playerId || !canShowHand()) return;
+        props.connection.send({
+            type: "poker:act",
+            data: { type: "show" },
+        });
+    };
+
     const controls = () => (
         <ActionControls
             legalActions={gameView()?.legalActions ?? []}
@@ -154,6 +164,8 @@ export const PokerRoom: Component<{
             waitingFor={
                 gameView()?.actingPlayerId ? actingPlayerName() : undefined
             }
+            canShowHand={!isController() && canShowHand()}
+            onShowHand={showHand}
         />
     );
 
@@ -419,6 +431,17 @@ export const PokerRoom: Component<{
                                     ? "Everyone folded"
                                     : myPotResult()?.handLabel}
                             </p>
+                            <Show when={canShowHand()}>
+                                <TableButton
+                                    testId="poker-show-hand-button"
+                                    onClick={showHand}
+                                    tone="navy"
+                                    size="compact"
+                                    class="pointer-events-auto mt-2 w-full"
+                                >
+                                    Show your hand
+                                </TableButton>
+                            </Show>
                         </Show>
                     </div>
                 </div>

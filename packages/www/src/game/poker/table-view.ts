@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { pokerPlayerViewSchema } from "./schemas";
+import { getRevealedHoleCards } from "./engine";
 import { getPlayerView } from "./views";
 import type { PokerState } from "./types";
 
@@ -24,14 +25,11 @@ export function getPokerTableView(state: PokerState): PokerTableView {
         if (event.type === "hand_started") break;
         currentEvents.push(event);
     }
-    const showdown = currentEvents.find((event) => event.type === "showdown");
+    const revealed = getRevealedHoleCards(currentEvents);
     return {
         players: view.players.map((player) => ({
             ...player,
-            visibleHoleCards:
-                showdown?.revealedHands
-                    ?.find((hand) => hand.playerId === player.id)
-                    ?.cards.map((card) => ({ ...card })) ?? [],
+            visibleHoleCards: revealed.get(player.id) ?? [],
         })),
         board: view.board,
         pots: view.pots,
